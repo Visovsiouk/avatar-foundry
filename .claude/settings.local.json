@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc --noEmit)",
+      "WebFetch(domain:fal.ai)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(''\\\\n''.join\\(k for k in d.get\\(''packages'',{}\\).keys\\(\\) if any\\(x in k for x in [''vitest'',''jest'',''testing'',''playwright'',''msw'']\\)\\)\\)\")",
+      "Bash(node --version)",
+      "Bash(npm --version)",
+      "Bash(npm install --save-dev vitest @vitest/coverage-v8 jsdom @testing-library/react @testing-library/user-event @testing-library/jest-dom @playwright/test)",
+      "Bash(node -e \":*)",
+      "Bash(npx vitest run)",
+      "Bash(npx next build)"
+    ]
+  }
+}
