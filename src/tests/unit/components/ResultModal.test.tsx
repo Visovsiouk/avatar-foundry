@@ -1,19 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import ResultModal from "@/components/ResultModal";
-import { GenerationResult } from "@/lib/types";
 
-function makeResult(overrides: Partial<GenerationResult> = {}): GenerationResult {
-  return {
-    id: "r1",
-    characterImageUrl: "https://img/char.png",
-    resultImageUrl: "https://img/result.png",
-    prompt: "Hold the sword in right hand",
-    model: "flux2-pro-edit",
-    createdAt: new Date("2025-01-01"),
-    ...overrides,
-  };
-}
+import { makeResult } from "@/tests/fixtures/generation";
 
 describe("ResultModal", () => {
   it("renders nothing when result is null", () => {
@@ -52,7 +41,7 @@ describe("ResultModal", () => {
   it("shows prompt text", () => {
     render(
       <ResultModal
-        result={makeResult({ prompt: "Wield the axe" })}
+        result={makeResult({ params: { prompt: "Wield the axe" } })}
         onClose={vi.fn()}
         onReuse={vi.fn()}
       />,
@@ -63,12 +52,34 @@ describe("ResultModal", () => {
   it("shows model text", () => {
     render(
       <ResultModal
-        result={makeResult({ model: "flux2-dev-edit" })}
+        result={makeResult({ params: { model: "flux2-dev-edit" } })}
         onClose={vi.fn()}
         onReuse={vi.fn()}
       />,
     );
     expect(screen.getByText("flux2-dev-edit")).toBeInTheDocument();
+  });
+
+  it("shows the request id so it can be quoted for support", () => {
+    render(
+      <ResultModal
+        result={makeResult({ requestId: "req-xyz-789" })}
+        onClose={vi.fn()}
+        onReuse={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("req-xyz-789")).toBeInTheDocument();
+  });
+
+  it("omits the request id section when it was never captured", () => {
+    render(
+      <ResultModal
+        result={makeResult({ requestId: "" })}
+        onClose={vi.fn()}
+        onReuse={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Request ID")).not.toBeInTheDocument();
   });
 
   it("shows equipment image when equipmentImageUrl is provided", () => {

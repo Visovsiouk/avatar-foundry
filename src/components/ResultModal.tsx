@@ -93,7 +93,7 @@ export default function ResultModal({
                 Prompt
               </p>
               <p className="text-xs text-forge-text/80 font-body leading-relaxed">
-                {result.prompt}
+                {result.params.prompt}
               </p>
             </div>
 
@@ -103,9 +103,23 @@ export default function ResultModal({
                 Model
               </p>
               <p className="text-xs text-forge-text/80 font-body">
-                {result.model}
+                {result.params.model}
               </p>
             </div>
+
+            {/* Request id — the only handle on a generation now that there is
+                no server log. Users quote it for support and can match it
+                against their own fal dashboard. */}
+            {result.requestId && (
+              <div>
+                <p className="text-[10px] text-forge-muted font-display tracking-wider uppercase mb-1">
+                  Request ID
+                </p>
+                <p className="text-xs text-forge-text/60 font-mono break-all select-all">
+                  {result.requestId}
+                </p>
+              </div>
+            )}
 
             {/* Actions */}
             <div className="flex flex-col gap-2 mt-auto">

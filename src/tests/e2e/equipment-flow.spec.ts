@@ -1,24 +1,29 @@
 import { test, expect } from "@playwright/test";
-import path from "path";
-
-const FIXTURE_DIR = path.join(__dirname, "..", "fixtures");
+import {
+  needsFalKey,
+  pasteFalKey,
+  uploadCharacter,
+  selectEquipmentFile,
+} from "./helpers";
 
 test.describe("Equipment Analysis Flow", () => {
+  // Reaching the analysis step requires uploading both images to fal, which
+  // happens on the user's key.
+  needsFalKey();
+
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
+    await pasteFalKey(page);
 
-    // Upload character
-    const charInput = page.locator('input[type="file"]').first();
-    await charInput.setInputFiles(path.join(FIXTURE_DIR, "test-character.png"));
-    await expect(page.getByText(/📐/).first()).toBeVisible({ timeout: 30000 });
+    await uploadCharacter(page);
+    await selectEquipmentFile(page);
 
-    // Upload equipment
-    const equipInput = page.locator('input[type="file"]').nth(1);
-    await equipInput.setInputFiles(path.join(FIXTURE_DIR, "test-equipment.png"));
-    await expect(page.getByText("AI Analysis")).toBeVisible({ timeout: 30000 });
-
-    // Wait for analyzing to finish
-    await expect(page.getByText("Analyzing...")).not.toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("AI Analysis")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByText("Analyzing...")).not.toBeVisible({
+      timeout: 30_000,
+    });
   });
 
   test("shows template buttons after equipment analysis", async ({ page }) => {
@@ -38,11 +43,9 @@ test.describe("Equipment Analysis Flow", () => {
   });
 
   test("can change category dropdown", async ({ page }) => {
-    // Find and change the category dropdown
     const categorySelect = page.locator("select").nth(1);
     await categorySelect.selectOption("shield");
 
-    // Shield templates should appear
     await expect(page.getByRole("button", { name: "Left arm" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Right arm" })).toBeVisible();
   });

@@ -1,11 +1,44 @@
+/**
+ * Everything needed to reproduce a generation. Previously only `prompt` and
+ * `model` were kept, which made "make another like this" work but "make that
+ * exact one again" impossible.
+ */
+export interface GenerationParams {
+  prompt: string;
+  model: ModelOption;
+  itemType: string;
+  category: string;
+  gripQuadrant: string;
+  gripTarget: GripTarget;
+  aspectRatio: AspectRatio;
+  mirrorCharacter: boolean;
+  poseRef: string;
+  characterFraming: string;
+  equipmentDescription: string;
+}
+
 export interface GenerationResult {
   id: string;
+  createdAt: Date;
+  /**
+   * fal queue id, captured from `onEnqueue`. The only trace of a generation
+   * that survives having no server — users quote it for support and can match
+   * it against their own fal dashboard. Empty if the enqueue callback never
+   * fired.
+   */
+  requestId: string;
+  /** Resolved fal endpoint, e.g. `fal-ai/flux-2-pro/edit`. */
+  modelEndpoint: string;
+  /**
+   * Durable fal URLs — never `blob:` object URLs, which die on page unload and
+   * would leave every thumbnail broken after a reload.
+   */
+  resultImageUrl: string;
   characterImageUrl: string;
   equipmentImageUrl?: string;
-  resultImageUrl: string;
-  prompt: string;
-  model: string;
-  createdAt: Date;
+  /** The full prompt sent to the model, after assembly. */
+  fullPrompt: string;
+  params: GenerationParams;
 }
 
 export type ModelOption =
@@ -21,13 +54,21 @@ export interface ModelInfo {
   recommended?: boolean;
 }
 
+/**
+ * `price` is a human-readable rate summary only — the figure actually shown to
+ * a user is computed by `lib/pricing.ts` from the real image dimensions.
+ *
+ * These strings were previously wrong in two ways: they described Pro's
+ * first-megapixel rate as if it applied to every megapixel, and listed Flex at
+ * $0.06 when fal charges $0.05. Verified against fal's model pages 2026-11-17.
+ */
 export const AVAILABLE_MODELS: ModelInfo[] = [
   {
     id: "flux2-pro-edit",
     name: "FLUX.2 Pro Edit",
     description:
       "Best quality multi-reference. Strongly matches equipment from reference image.",
-    price: "~$0.03/MP",
+    price: "$0.03 first MP, then $0.015/MP",
     recommended: true,
   },
   {
@@ -35,14 +76,14 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
     name: "FLUX.2 Dev Edit",
     description:
       "Faster & cheaper multi-reference. Good for experimentation.",
-    price: "~$0.012/MP",
+    price: "$0.012/MP, inputs capped at 1MP",
   },
   {
     id: "flux2-flex-edit",
     name: "FLUX.2 Flex Edit",
     description:
       "Adjustable inference steps. Up to 10 reference images.",
-    price: "~$0.06/MP",
+    price: "$0.05/MP",
   },
 ];
 

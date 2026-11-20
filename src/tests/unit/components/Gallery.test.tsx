@@ -1,19 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import Gallery from "@/components/Gallery";
-import { GenerationResult } from "@/lib/types";
 
-function makeResult(overrides: Partial<GenerationResult> = {}): GenerationResult {
-  return {
-    id: "r1",
-    characterImageUrl: "https://img/char.png",
-    resultImageUrl: "https://img/result.png",
-    prompt: "Hold the sword",
-    model: "flux2-pro-edit",
-    createdAt: new Date("2025-01-01"),
-    ...overrides,
-  };
-}
+import { makeResult } from "@/tests/fixtures/generation";
 
 describe("Gallery", () => {
   it("shows empty message when results array is empty", () => {
@@ -44,8 +33,8 @@ describe("Gallery", () => {
   it("calls onSelect with the clicked result", () => {
     const onSelect = vi.fn();
     const results = [
-      makeResult({ id: "a", prompt: "first" }),
-      makeResult({ id: "b", prompt: "second" }),
+      makeResult({ id: "a", params: { prompt: "first" } }),
+      makeResult({ id: "b", params: { prompt: "second" } }),
     ];
     render(<Gallery results={results} onSelect={onSelect} />);
 

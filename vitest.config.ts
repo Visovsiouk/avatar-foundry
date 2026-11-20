@@ -12,7 +12,6 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "lcov"],
       include: ["src/lib/**", "src/components/**", "src/app/api/**"],
-      exclude: ["src/lib/fal.ts"],
     },
   },
   resolve: {

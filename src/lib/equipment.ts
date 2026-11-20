@@ -80,7 +80,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     id: "right-hand-great",
     label: "Right hand",
     template:
-      `The character from image 1 holds the {item} from image 2 in their RIGHT hand ONLY, gripping the {grip} with a single-handed grip. The sword extends diagonally upward toward the top-left. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
+      `The character from image 1 holds the {item} from image 2 in their RIGHT hand ONLY, gripping the {grip} with a single-handed grip. The {item} extends diagonally upward toward the top-left. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
     gripTarget: "bottom-left",
     categories: ["held-weapon"],
     onlyGreatWeapons: true,
@@ -91,7 +91,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     id: "left-hand-great",
     label: "Left hand",
     template:
-      `The character from image 1 holds the {item} from image 2 in their LEFT hand ONLY, gripping the {grip} with a single-handed grip. The sword extends diagonally upward toward the top-right. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
+      `The character from image 1 holds the {item} from image 2 in their LEFT hand ONLY, gripping the {grip} with a single-handed grip. The {item} extends diagonally upward toward the top-right. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
     gripTarget: "bottom-left",
     categories: ["held-weapon"],
     useMirror: true,
@@ -184,7 +184,10 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
       `The character from image 1 holds the {item} from image 2 in a ready-to-fire stance. The right hand grips the bow's center {grip} firmly while the left hand draws the bowstring back toward the face. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
     gripTarget: "none",
     categories: ["held-weapon"],
-    poseRef: "bow/bow-action-left.png",
+    // The right-draw asset, which this pointed at the left-draw one. The
+    // template text ("the right hand grips the bow's center grip while the
+    // left hand draws") describes exactly this image.
+    poseRef: "bow/bow-action-right.png",
     itemFilter: (item) => /bow/i.test(item) && !/longbow|crossbow/i.test(item),
   },
   // ── LONGBOW: draw poses (great weapon) ───────────────────────────────────
@@ -208,7 +211,11 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
     gripTarget: "none",
     categories: ["held-weapon"],
     onlyGreatWeapons: true,
-    poseRef: "bow/bow-action-left.png",
+    // Same fix as `bow-draw-right`. Deliberately *not*
+    // `bow/longbow-right.png`: that asset shows a longbow held at rest by the
+    // side, undrawn, so it does not depict what this template asks for. The
+    // longbow templates carry their scale in the prompt text instead.
+    poseRef: "bow/bow-action-right.png",
     itemFilter: (item) => /longbow/i.test(item),
   },
   // ── SHIELD: arm-mounted poses ─────────────────────────────────────────────

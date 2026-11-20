@@ -1,40 +1,64 @@
 import { test, expect } from "@playwright/test";
-import path from "path";
-
-const FIXTURE_DIR = path.join(__dirname, "..", "fixtures");
+import {
+  needsFalKey,
+  pasteFalKey,
+  uploadCharacter,
+  selectEquipmentFile,
+} from "./helpers";
 
 test.describe("Generation Flow", () => {
-  test("full generation flow: upload → analyze → forge → result", async ({ page }) => {
+  // This spec runs a real forge and bills a real account. It selects the Dev
+  // model to keep the cost down, but it still costs something — hence the gate.
+  needsFalKey();
+
+  test("full generation flow: key → upload → analyze → forge → result", async ({
+    page,
+  }) => {
     await page.goto("/");
+    await pasteFalKey(page);
 
-    // Upload character
-    const charInput = page.locator('input[type="file"]').first();
-    await charInput.setInputFiles(path.join(FIXTURE_DIR, "test-character.png"));
-    await expect(page.getByText(/📐/).first()).toBeVisible({ timeout: 30000 });
+    await uploadCharacter(page);
+    await selectEquipmentFile(page);
+    await expect(page.getByText("Equipment Placement")).toBeVisible({
+      timeout: 30_000,
+    });
 
-    // Upload equipment
-    const equipInput = page.locator('input[type="file"]').nth(1);
-    await equipInput.setInputFiles(path.join(FIXTURE_DIR, "test-equipment.png"));
+    // Dev model — cheaper for tests.
+    await page.getByText("FLUX.2 Dev Edit").click();
 
-    // Wait for analysis
-    await expect(page.getByText("Equipment Placement")).toBeVisible({ timeout: 30000 });
+    await page.getByText("⚒ Forge Equipment").click();
 
-    // Select dev model (cheaper for tests)
-    const devModel = page.getByText("FLUX.2 Dev Edit");
-    await devModel.click();
+    await expect(page.getByText("Forging...").first()).toBeVisible({
+      timeout: 10_000,
+    });
 
-    // Click forge
-    const forgeButton = page.getByText("⚒ Forge Equipment");
-    await forgeButton.click();
+    // The browser polls fal directly, so this covers the whole queue lifecycle.
+    await expect(page.getByText("⬇ Download").first()).toBeVisible({
+      timeout: 120_000,
+    });
 
-    // Should show forging state
-    await expect(page.getByText("Forging...").first()).toBeVisible({ timeout: 5000 });
-
-    // Wait for result (up to 60s for fal.ai)
-    await expect(page.getByText("⬇ Download").first()).toBeVisible({ timeout: 60000 });
-
-    // Result panel should show action buttons
     await expect(page.getByText("🔍 Details")).toBeVisible();
     await expect(page.getByText("↻ Re-forge")).toBeVisible();
+  });
+
+  test("the result carries a request id for support", async ({ page }) => {
+    await page.goto("/");
+    await pasteFalKey(page);
+
+    await uploadCharacter(page);
+    await selectEquipmentFile(page);
+    await expect(page.getByText("Equipment Placement")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    await page.getByText("FLUX.2 Dev Edit").click();
+    await page.getByText("⚒ Forge Equipment").click();
+
+    await expect(page.getByText("⬇ Download").first()).toBeVisible({
+      timeout: 120_000,
+    });
+
+    await page.getByText("🔍 Details").click();
+    await expect(page.getByText("Request ID")).toBeVisible();
   });
 });

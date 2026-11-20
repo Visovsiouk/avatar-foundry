@@ -1,9 +1,14 @@
 import { test, expect } from "@playwright/test";
-import path from "path";
+import {
+  needsFalKey,
+  pasteFalKey,
+  uploadCharacter,
+  selectCharacterFile,
+  selectEquipmentFile,
+} from "./helpers";
 
-const FIXTURE_DIR = path.join(__dirname, "..", "fixtures");
-
-test.describe("Character Upload Flow", () => {
+/** No key, no spend — these assert what a first-time visitor sees. */
+test.describe("Landing page", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
   });
@@ -13,40 +18,63 @@ test.describe("Character Upload Flow", () => {
   });
 
   test("shows empty gallery on load", async ({ page }) => {
-    await expect(page.getByText("Your forged creations will appear here")).toBeVisible();
+    await expect(
+      page.getByText("Your forged creations will appear here")
+    ).toBeVisible();
   });
 
   test("shows character and equipment upload zones", async ({ page }) => {
     await expect(page.getByText("Character")).toBeVisible();
     await expect(page.getByText("Equipment")).toBeVisible();
-    await expect(page.getByText("Drop image here or click to browse").first()).toBeVisible();
+    await expect(
+      page.getByText("Drop image here or click to browse").first()
+    ).toBeVisible();
+  });
+
+  test("asks for a fal key before anything can be forged", async ({ page }) => {
+    await expect(page.getByLabel("Your fal.ai key")).toBeVisible();
+    await expect(page.getByText(/never reaches our server/i)).toBeVisible();
+  });
+
+  test("forge button is unavailable until a key is present", async ({
+    page,
+  }) => {
+    await expect(page.getByText("⚒ Forge Equipment")).not.toBeVisible();
+  });
+});
+
+/** Uploads go straight to fal on the user's key, so these need a real one. */
+test.describe("Character Upload Flow", () => {
+  needsFalKey();
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await pasteFalKey(page);
   });
 
   test("upload character image shows analyzing state", async ({ page }) => {
-    const fileInput = page.locator('input[type="file"]').first();
-    await fileInput.setInputFiles(path.join(FIXTURE_DIR, "test-character.png"));
+    await selectCharacterFile(page);
 
-    // Should show analyzing spinner
-    await expect(page.getByText("Analyzing character...")).toBeVisible({ timeout: 5000 });
-
-    // Wait for analysis to complete — framing badge should appear
-    await expect(page.getByText(/📐/).first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Analyzing character...")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText(/📐/).first()).toBeVisible({ timeout: 30_000 });
   });
 
   test("upload equipment image shows AI analysis section", async ({ page }) => {
-    // Upload character first
-    const charInput = page.locator('input[type="file"]').first();
-    await charInput.setInputFiles(path.join(FIXTURE_DIR, "test-character.png"));
-    await expect(page.getByText(/📐/).first()).toBeVisible({ timeout: 30000 });
+    await uploadCharacter(page);
+    await selectEquipmentFile(page);
 
-    // Upload equipment
-    const equipInput = page.locator('input[type="file"]').nth(1);
-    await equipInput.setInputFiles(path.join(FIXTURE_DIR, "test-equipment.png"));
+    await expect(page.getByText("Analyzing...")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("AI Analysis")).toBeVisible({
+      timeout: 30_000,
+    });
+  });
 
-    // Should show analyzing spinner
-    await expect(page.getByText("Analyzing...")).toBeVisible({ timeout: 5000 });
-
-    // Wait for analysis to complete — AI Analysis section should populate
-    await expect(page.getByText("AI Analysis")).toBeVisible({ timeout: 30000 });
+  test("the key can be cleared again", async ({ page }) => {
+    await page.getByRole("button", { name: "Clear key" }).click();
+    await expect(page.getByLabel("Your fal.ai key")).toBeVisible();
   });
 });
