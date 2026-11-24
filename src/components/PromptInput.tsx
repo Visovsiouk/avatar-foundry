@@ -2,14 +2,8 @@
 
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { GripTarget, ItemCategory } from "@/lib/types";
-import {
-  PROMPT_TEMPLATES,
-  getGripWord,
-  getBeltDescription,
-  getAccessoryDescription,
-  getTwoHandedDescription,
-  isGreatWeapon,
-} from "@/lib/equipment";
+import { resolveTemplates } from "@/lib/equipment";
+import { inferWeaponClass, type WeaponClass } from "@/lib/weapon-class";
 
 interface PromptInputProps {
   value: string;
@@ -19,6 +13,9 @@ interface PromptInputProps {
   onPoseRefChange?: (poseRef: string) => void;
   itemType?: string;
   itemCategory?: string;
+  /** Shape and grip from the analyser. Decides which placements are offered;
+   * falls back to a name-derived guess when absent. */
+  weapon?: WeaponClass;
 }
 
 // ────────────────────────────────────────────
@@ -39,43 +36,21 @@ export default function PromptInput({
   onPoseRefChange,
   itemType,
   itemCategory,
+  weapon,
 }: PromptInputProps) {
   const item = itemType || "weapon";
   const category = (itemCategory || "held-weapon") as ItemCategory;
-  const grip = getGripWord(item);
   const [activeId, setActiveId] = useState("");
 
-  // Build resolved templates
-  const resolvedTemplates = useMemo(() => {
-    const isGreat = isGreatWeapon(item);
+  const resolvedWeapon = useMemo(
+    () => weapon ?? inferWeaponClass(item),
+    [weapon, item]
+  );
 
-    const filtered = PROMPT_TEMPLATES.filter((t) => {
-      if (!t.categories.includes(category)) return false;
-      if (isGreat && t.excludeGreatWeapons) return false;
-      if (!isGreat && t.onlyGreatWeapons) return false;
-      if (t.itemFilter && !t.itemFilter(item)) return false;
-      return true;
-    });
-
-    return filtered.map((t) => {
-      let prompt = t.template
-        .replace(/\{item\}/g, item)
-        .replace(/\{grip\}/g, grip);
-
-      if (t.id === "at-hip") {
-        prompt = prompt.replace("{beltDescription}", getBeltDescription(item, grip));
-      }
-      if (t.id === "accessory") {
-        prompt = prompt.replace("{accessoryDescription}", getAccessoryDescription(item));
-      }
-      if (t.id === "two-hands") {
-        const override = getTwoHandedDescription(item, grip);
-        if (override) prompt = override;
-      }
-
-      return { ...t, prompt };
-    });
-  }, [item, category, grip]);
+  const resolvedTemplates = useMemo(
+    () => resolveTemplates(item, category, resolvedWeapon),
+    [item, category, resolvedWeapon]
+  );
 
   const applyTemplate = useCallback((t: (typeof resolvedTemplates)[number]) => {
     setActiveId(t.id);
@@ -130,9 +105,9 @@ export default function PromptInput({
             No placement options for this item type.
           </p>
         )}
-        {isGreatWeapon(item) && (
+        {resolvedWeapon.isLarge && (
           <p className="text-[10px] text-forge-muted/70 font-body leading-relaxed">
-            {/longbow/i.test(item)
+            {resolvedWeapon.shape === "bow"
               ? `⚠ Longbows are very tall and may extend beyond the image edges. Use a taller canvas ratio (2:3 or 9:16) for best results.`
               : `⚠ Large weapons like ${item}s may extend beyond the image edges. Use a taller canvas ratio (2:3 or 9:16) for best results, or try "Ceremonial / point down" to keep the full weapon in frame.`
             }

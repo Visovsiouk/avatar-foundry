@@ -23,6 +23,11 @@ import type { StorageSettings } from "@fal-ai/client";
 import { flattenOnWhite, hasTransparency } from "./canvas-ops";
 import { parseVLMResponse } from "./vlm";
 import type { ItemCategory } from "./types";
+import {
+  resolveWeaponClass,
+  type ItemAxis,
+  type WeaponClass,
+} from "./weapon-class";
 
 /** fal's vision router. Opaque — you do not control which model answers. */
 export const VISION_ENDPOINT = "fal-ai/any-llm/vision";
@@ -50,6 +55,15 @@ export const CHARACTER_FRAMINGS = [
 export type CharacterFraming = (typeof CHARACTER_FRAMINGS)[number];
 
 export const DEFAULT_GRIP_QUADRANT = "bottom-left";
+/** The "leave the image alone" answer — safe when the model is unsure. */
+export const DEFAULT_AXIS: ItemAxis = "diagonal";
+
+export function normalizeAxis(value: unknown): ItemAxis {
+  const axis = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return axis === "vertical" || axis === "horizontal" || axis === "diagonal"
+    ? axis
+    : DEFAULT_AXIS;
+}
 export const DEFAULT_CATEGORY = "held-weapon";
 /** The forgiving middle — crops the pose reference least destructively if the
  * real framing turns out to be something else. */
@@ -60,6 +74,23 @@ export interface EquipmentAnalysis {
   category: string;
   description: string;
   gripQuadrant: string;
+  /**
+   * How the item is held, independent of what it is called.
+   *
+   * Always populated: when the model does not answer the classification
+   * questions, {@link resolveWeaponClass} derives it from the name instead.
+   * Placement selection reads this and never the name — see
+   * `lib/weapon-class.ts` for why.
+   */
+  weapon: WeaponClass;
+  /**
+   * How the item is lying in the uploaded image.
+   *
+   * Separate from {@link WeaponClass} because it describes the photograph,
+   * not the weapon — the same bow is a different `axis` depending on how it
+   * was scanned. Defaults to `diagonal`, which means "leave it alone".
+   */
+  axis: ItemAxis;
 }
 
 export interface FramingAnalysis {
@@ -87,8 +118,41 @@ Respond in EXACTLY this JSON format, nothing else:
   "itemType": "specific item type, e.g. longsword, battle axe, kite shield, plate helmet, staff, shortbow, longbow, war hammer",
   "category": "one of: held-weapon, shield, worn-head, worn-body, worn-hands, worn-feet, accessory",
   "description": "concise visual description of the item: materials, colors, features. Under 40 words.",
-  "gripQuadrant": "for held weapons and shields: where in the image is the GRIP/HILT/HANDLE? One of: top-left, top-right, bottom-left, bottom-right, top-center, bottom-center. For worn items: null"
+  "gripQuadrant": "for held weapons and shields: where in the image is the GRIP/HILT/HANDLE? One of: top-left, top-right, bottom-left, bottom-right, top-center, bottom-center. For worn items: null",
+  "shape": "one of: blade, axe-or-hammer, polearm, bow, crossbow, shield, other",
+  "grip": "one of: one-handed, versatile, two-handed",
+  "isLarge": true or false,
+  "axis": "one of: vertical, horizontal, diagonal"
 }
+
+Rules for axis — how the item is LYING IN THIS IMAGE, not how it would be
+held:
+- "vertical": its long dimension runs up and down the image
+- "horizontal": its long dimension runs left to right
+- "diagonal": it runs corner to corner, or it has no clear long dimension
+- When it is close to a corner-to-corner angle, answer "diagonal"
+
+Rules for shape, grip and isLarge — these decide how the character will hold
+the item, so answer them from what you can SEE, not from the item's name:
+- "shape": the physical form. "blade" = sword/dagger/knife of any size.
+  "axe-or-hammer" = a heavy head on a haft. "polearm" = a long shaft, with or
+  without a head (spears, halberds, quarterstaffs). "bow" = a bow drawn with a
+  string. "crossbow" = a bow mounted on a stock. "other" = wands, rods,
+  anything else.
+- "grip": how many adult hands fit side by side on the handle? Judge it by
+  comparing the handle's LENGTH to its own THICKNESS — a hand is about as wide
+  as a handle is thick. Room for one hand only = "one-handed" (daggers,
+  hatchets, wands). Room for roughly two = "versatile" (longswords, battle
+  axes, war hammers). A grip clearly longer than two hands, or any weapon on a
+  long shaft = "two-handed" (greatswords, polearms). Bows and crossbows are
+  always "two-handed".
+- "isLarge": estimate the item's REAL-WORLD length, using the thickness of its
+  handle as one hand-width (about 9 cm) for scale. Under about 12 hand-widths
+  is not large: daggers, one-handed swords, hatchets, shortbows. Over about 15
+  is large: greatswords, polearms, longbows, mauls.
+  IMPORTANT: this is about the object's real size, NOT how much of the picture
+  it fills. Assume every item was photographed to fill the frame, so framing
+  tells you nothing about scale. A dagger photographed close up is still small.
 
 Rules for gripQuadrant:
 - Mentally divide the image into 4 quadrants. Which quadrant contains the grip/hilt/handle end?
@@ -268,26 +332,38 @@ export async function describeEquipment(
     category?: string;
     description?: string;
     gripQuadrant?: string;
+    shape?: unknown;
+    grip?: unknown;
+    isLarge?: unknown;
+    axis?: unknown;
   }>(output);
 
   if (parsed) {
+    const itemType = parsed.itemType || "";
     return {
-      itemType: parsed.itemType || "",
+      itemType,
       category: parsed.category || DEFAULT_CATEGORY,
       description: parsed.description || "",
       gripQuadrant: parsed.gripQuadrant
         ? normalizeGripQuadrant(parsed.gripQuadrant)
         : DEFAULT_GRIP_QUADRANT,
+      weapon: resolveWeaponClass(itemType, parsed),
+      axis: normalizeAxis(parsed.axis),
     };
   }
 
   // Prose instead of JSON — salvage what we can rather than losing the call.
   const matched = matchItemKeywords(output);
+  const itemType = matched?.itemType ?? "";
   return {
-    itemType: matched?.itemType ?? "",
+    itemType,
     category: matched?.category ?? DEFAULT_CATEGORY,
     description: output.trim(),
     gripQuadrant: DEFAULT_GRIP_QUADRANT,
+    // Nothing structured to read, so this is the name-based guess — which is
+    // exactly what the whole pipeline used to run on.
+    weapon: resolveWeaponClass(itemType),
+    axis: DEFAULT_AXIS,
   };
 }
 

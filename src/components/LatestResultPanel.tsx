@@ -1,5 +1,7 @@
 "use client";
 
+import type { ResultIssue } from "@/lib/self-check";
+
 const TIPS = [
   {
     icon: "🎲",
@@ -15,6 +17,8 @@ interface LatestResultPanelProps {
   /** The full-size image on fal. Empty before the first forge of a session. */
   imageUrl: string;
   isGenerating: boolean;
+  /** What inspecting the finished image turned up, if anything. */
+  issues?: ResultIssue[];
   /** Absent until there is a saved record to open or re-forge from. */
   onDetails?: () => void;
   onReuse?: () => void;
@@ -23,6 +27,7 @@ interface LatestResultPanelProps {
 export default function LatestResultPanel({
   imageUrl,
   isGenerating,
+  issues = [],
   onDetails,
   onReuse,
 }: LatestResultPanelProps) {
@@ -39,6 +44,31 @@ export default function LatestResultPanel({
             alt="Result"
             className="w-full aspect-square object-contain bg-black/20"
           />
+
+          {/* A warning, not a verdict. The image is still shown at full size
+              and still downloadable — it is paid for, and the inspector is a
+              second opinion rather than a gate. */}
+          {issues.length > 0 && (
+            <div className="px-4 pt-3 flex flex-col gap-1 border-t border-amber-500/30 bg-amber-500/5">
+              <p className="text-[11px] font-body font-semibold text-amber-300">
+                ⚠ This one may have come out wrong
+              </p>
+              <ul className="flex flex-col gap-0.5 pb-1">
+                {issues.map((issue) => (
+                  <li
+                    key={issue.kind}
+                    className="text-[11px] font-body text-amber-200/80 leading-relaxed"
+                  >
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[10px] font-body text-forge-muted/70 pb-2">
+                Re-forge to roll again.
+              </p>
+            </div>
+          )}
+
           <div className="p-4 border-t border-forge-border flex gap-2">
             <a
               href={imageUrl}

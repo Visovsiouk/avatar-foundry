@@ -20,6 +20,7 @@ import {
   type AnalysisClient,
 } from "@/lib/analysis";
 import { PROMPT_TEMPLATES } from "@/lib/equipment";
+import { resolveWeaponClass } from "@/lib/weapon-class";
 import { calculateFlips } from "@/lib/generate-utils";
 
 const IMAGE_URL = "https://v3.fal.media/files/sword.png";
@@ -102,8 +103,33 @@ describe("describeEquipment", () => {
         category: "held-weapon",
         description: "A gleaming steel longsword",
         gripQuadrant: "bottom-right",
+        // This fixture predates the classification fields, so the weapon
+        // class comes from the name — the documented fallback path.
+        weapon: { shape: "blade", grip: "versatile", isLarge: false },
+        // Likewise: no `axis` reported means "leave the image alone".
+        axis: "diagonal",
       }
     );
+  });
+
+  it("prefers the model's classification over the item name", () => {
+    // The point of the whole mechanism: a zweihander that the analyser calls
+    // a "longsword" must still be routed as a two-handed weapon.
+    expect(
+      resolveWeaponClass("longsword", {
+        shape: "blade",
+        grip: "two-handed",
+        isLarge: true,
+      })
+    ).toEqual({ shape: "blade", grip: "two-handed", isLarge: true });
+  });
+
+  it("fills each classification field independently", () => {
+    // A model that answers one field and garbles another should keep the one
+    // it got right rather than losing the whole classification.
+    expect(
+      resolveWeaponClass("shortbow", { shape: "bow", grip: "nonsense" })
+    ).toEqual({ shape: "bow", grip: "two-handed", isLarge: false });
   });
 
   it("parses a response wrapped in markdown fences", async () => {

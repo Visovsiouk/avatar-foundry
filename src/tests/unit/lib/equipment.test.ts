@@ -5,9 +5,15 @@ import {
   isGreatWeapon,
   getBeltDescription,
   getAccessoryDescription,
-  getTwoHandedDescription,
+  getTwoHandedGrip,
   PROMPT_TEMPLATES,
+  resolveTemplates,
 } from "@/lib/equipment";
+import { EQUIPMENT_CATEGORIES } from "@/lib/analysis";
+import { WEAPON_SHAPES, inferWeaponClass } from "@/lib/weapon-class";
+import { getItemTypeOptions } from "@/lib/page-utils";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 // ────────────────────────────────────────────
 // getGripWord
@@ -243,38 +249,66 @@ describe("getAccessoryDescription", () => {
 });
 
 // ────────────────────────────────────────────
-// getTwoHandedDescription
+// getTwoHandedGrip
 // ────────────────────────────────────────────
 
-describe("getTwoHandedDescription", () => {
-  it("returns override for axes", () => {
-    const desc = getTwoHandedDescription("battle axe", "handle");
-    expect(desc).toContain("both hands");
-    expect(desc).toContain("near the head");
-    expect(desc).toContain("lower handle");
-    expect(desc.length).toBeGreaterThan(0);
+/**
+ * This replaced `getTwoHandedDescription`, which returned a whole replacement
+ * prompt rather than a clause. Those tests asserted the override was
+ * non-empty; they could not have caught the actual defect, which was that the
+ * override silently dropped the image-role scaffold around it. The assertion
+ * that matters now is that the clause only ever describes hands.
+ */
+describe("getTwoHandedGrip", () => {
+  it("puts the upper hand under the head for axes and hammers", () => {
+    const grip = getTwoHandedGrip(
+      { shape: "axe-or-hammer", grip: "two-handed", isLarge: true },
+      "handle"
+    );
+    expect(grip).toContain("below the head");
+    expect(grip).toContain("bottom of the handle");
   });
 
-  it("returns override for staffs", () => {
-    const desc = getTwoHandedDescription("staff", "shaft");
-    expect(desc).toContain("both hands");
-    expect(desc).toContain("spaced apart");
+  it("spaces the hands wide for polearms", () => {
+    const grip = getTwoHandedGrip(
+      { shape: "polearm", grip: "two-handed", isLarge: true },
+      "shaft"
+    );
+    expect(grip).toContain("spaced far apart");
+    expect(grip).toContain("shoulder width");
   });
 
-  it("returns override for crossbow", () => {
-    const desc = getTwoHandedDescription("crossbow", "grip");
-    expect(desc).toContain("trigger housing");
-    expect(desc).toContain("aimed forward");
+  it("braces the stock for crossbows", () => {
+    const grip = getTwoHandedGrip(
+      { shape: "crossbow", grip: "two-handed", isLarge: false },
+      "grip"
+    );
+    expect(grip).toContain("stock is pressed into the shoulder");
+    expect(grip).toContain("underneath the forestock");
   });
 
-  it("returns empty string for swords (uses default template)", () => {
-    expect(getTwoHandedDescription("longsword", "hilt")).toBe("");
-    expect(getTwoHandedDescription("greatsword", "hilt")).toBe("");
-    expect(getTwoHandedDescription("dagger", "hilt")).toBe("");
+  it("falls back to crossguard and pommel for blades", () => {
+    const grip = getTwoHandedGrip(
+      { shape: "blade", grip: "two-handed", isLarge: true },
+      "hilt"
+    );
+    expect(grip).toContain("below the crossguard");
+    expect(grip).toContain("near the pommel");
   });
 
-  it("returns empty string for bows (no two-hand override)", () => {
-    expect(getTwoHandedDescription("longbow", "grip")).toBe("");
+  it("only ever describes hands, never the scene", () => {
+    // The clause is composed into a scaffold that already assigns the image
+    // roles and the style-preservation rules. A clause that starts talking
+    // about faces or backgrounds means the override has crept back.
+    for (const shape of WEAPON_SHAPES) {
+      const grip = getTwoHandedGrip(
+        { shape, grip: "two-handed", isLarge: true },
+        "grip"
+      );
+      expect(grip, `${shape} clause mentions image roles`).not.toMatch(
+        /image [123]|background|art style/i
+      );
+    }
   });
 });
 
@@ -283,8 +317,20 @@ describe("getTwoHandedDescription", () => {
 // ────────────────────────────────────────────
 
 describe("PROMPT_TEMPLATES", () => {
-  it("has 19 templates total", () => {
-    expect(PROMPT_TEMPLATES).toHaveLength(19);
+  it("covers every item category", () => {
+    // Replaces a bare `toHaveLength(19)`. That number failed for the one
+    // reason a count can fail — someone added a template — and passed for
+    // every reason that actually matters, including three of these templates
+    // being exact duplicates of three others.
+    for (const category of EQUIPMENT_CATEGORIES) {
+      const forCategory = PROMPT_TEMPLATES.filter((t) =>
+        t.categories.includes(category)
+      );
+      expect(
+        forCategory.length,
+        `no placement offered for ${category}`
+      ).toBeGreaterThan(0);
+    }
   });
 
   it("every template has required fields", () => {
@@ -335,11 +381,215 @@ describe("PROMPT_TEMPLATES", () => {
     }
   });
 
-  it("bow templates have itemFilter defined", () => {
+  it("bow templates gate on the weapon class", () => {
     const bowIds = ["bow-draw-left", "bow-draw-right", "longbow-draw-left", "longbow-draw-right"];
     for (const id of bowIds) {
       const t = PROMPT_TEMPLATES.find((t) => t.id === id);
-      expect(t?.itemFilter).toBeDefined();
+      expect(t?.appliesTo, `${id} has no class gate`).toBeDefined();
+    }
+  });
+
+  it("leaves no placeholder unfilled for any item type", () => {
+    // Placeholders are substituted in `resolveTemplates`, and a missed one
+    // reaches the model verbatim as "{twoHandedGrip}".
+    for (const category of EQUIPMENT_CATEGORIES) {
+      for (const item of getItemTypeOptions(category)) {
+        for (const resolved of resolveTemplates(item, category)) {
+          expect(
+            resolved.prompt,
+            `${category}/${item}/${resolved.id} has an unfilled placeholder`
+          ).not.toMatch(/\{[a-zA-Z]+\}/);
+        }
+      }
+    }
+  });
+
+  it("points every pose reference at a file that exists", () => {
+    // A `poseRef` naming a missing file fails the forge *after* the user has
+    // committed to it, and leaves the cost estimate stuck on null.
+    for (const category of EQUIPMENT_CATEGORIES) {
+      for (const item of getItemTypeOptions(category)) {
+        for (const resolved of resolveTemplates(item, category)) {
+          if (!resolved.poseRef) continue;
+          const path = join(process.cwd(), "public", "poses", resolved.poseRef);
+          expect(
+            existsSync(path),
+            `${resolved.id} (${item}) wants missing pose ${resolved.poseRef}`
+          ).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+// ────────────────────────────────────────────
+// Class-based placement selection
+// ────────────────────────────────────────────
+
+/**
+ * Placements are chosen from the weapon's shape and grip, not its name.
+ *
+ * A measured run read a zweihander as "longsword", a halberd as "battle axe"
+ * and a shortbow as "longbow". Under the old name-regex gating each of those
+ * silently handed the user the wrong set of buttons and the wrong pose asset.
+ * These tests fix the behaviour that makes the misreading survivable: the
+ * same misreported name, classified correctly, still routes correctly.
+ */
+describe("placement routing survives a misread name", () => {
+  const idsFor = (item: string, weapon = inferWeaponClass(item)) =>
+    resolveTemplates(item, "held-weapon", weapon).map((t) => t.id);
+
+  it("gives a misnamed greatsword the two-handed placements anyway", () => {
+    // Reported as "longsword" by the analyser, but seen to be two-handed.
+    const ids = idsFor("longsword", {
+      shape: "blade",
+      grip: "two-handed",
+      isLarge: true,
+    });
+    expect(ids).toContain("two-hands");
+    expect(ids).toContain("ceremonial");
+    expect(ids).toContain("right-hand-great");
+  });
+
+  it("gives a misnamed halberd the polearm pose, not the sword one", () => {
+    // Reported as "battle axe", seen to be a polearm.
+    const resolved = resolveTemplates("battle axe", "held-weapon", {
+      shape: "polearm",
+      grip: "two-handed",
+      isLarge: true,
+    });
+    const twoHands = resolved.find((t) => t.id === "two-hands");
+    expect(twoHands?.poseRef).toBe("two-hands/polearm.png");
+    expect(twoHands?.prompt).toContain("spaced far apart");
+  });
+
+  it("gives a misnamed shortbow the short draw, not the longbow one", () => {
+    // Reported as "longbow", seen to be compact.
+    const ids = idsFor("longbow", {
+      shape: "bow",
+      grip: "two-handed",
+      isLarge: false,
+    });
+    expect(ids).toContain("bow-draw-right");
+    expect(ids).not.toContain("longbow-draw-right");
+  });
+
+  it("does not offer a dagger a two-handed grip", () => {
+    const ids = idsFor("dagger");
+    expect(ids).not.toContain("two-hands");
+  });
+
+  it("gives a crossbow the shouldered pose", () => {
+    const resolved = resolveTemplates("crossbow", "held-weapon");
+    const twoHands = resolved.find((t) => t.id === "two-hands");
+    expect(twoHands?.poseRef).toBe("two-hands/crossbow.png");
+    // A crossbow is not drawn like a bow and is not slung like a sword.
+    expect(resolved.map((t) => t.id)).not.toContain("bow-draw-right");
+    expect(resolved.map((t) => t.id)).not.toContain("at-hip");
+  });
+
+  it("offers every held weapon at least one placement", () => {
+    for (const item of getItemTypeOptions("held-weapon")) {
+      expect(
+        idsFor(item).length,
+        `${item} has no placement options`
+      ).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ────────────────────────────────────────────
+// Handedness — the invariants that keep mirror mode honest
+// ────────────────────────────────────────────
+
+/**
+ * Mirror mode only works if it is applied an odd number of times.
+ *
+ * Every left-handed placement used to flip four times — mirror the character,
+ * use the opposite-handed pose asset, say "LEFT" in the prompt, mirror back —
+ * and four flips cancel. `left-hand-great`, `bow-draw-left` and
+ * `longbow-draw-left` therefore produced pixel-for-pixel the same kind of
+ * result as their right-handed twins: three UI buttons that did nothing.
+ *
+ * The structural fix is that mirrored templates are now derived from their
+ * canonical twin rather than written out. These tests pin the properties that
+ * derivation guarantees, so hand-writing one again fails here instead of
+ * silently shipping.
+ */
+describe("mirror-mode handedness", () => {
+  /** canonical id → mirrored id */
+  const PAIRS: [string, string][] = [
+    ["right-hand-great", "left-hand-great"],
+    ["right-hand", "left-hand"],
+    ["bow-draw-right", "bow-draw-left"],
+    ["longbow-draw-right", "longbow-draw-left"],
+    ["shield-right", "shield-left"],
+  ];
+
+  const byId = (id: string) => PROMPT_TEMPLATES.find((t) => t.id === id);
+
+  it.each(PAIRS)(
+    "%s and %s differ only by the mirror flag",
+    (canonicalId, mirroredId) => {
+      const canonical = byId(canonicalId);
+      const mirrored = byId(mirroredId);
+      expect(canonical, `${canonicalId} missing`).toBeDefined();
+      expect(mirrored, `${mirroredId} missing`).toBeDefined();
+
+      // Same words and same pose asset: the flip is the ONLY difference.
+      // A mirrored template pointing at the opposite asset is the original
+      // bug, and it is this assertion that catches it.
+      expect(mirrored!.template).toBe(canonical!.template);
+      expect(mirrored!.poseRef).toBe(canonical!.poseRef);
+      expect(mirrored!.gripTarget).toBe(canonical!.gripTarget);
+      expect(mirrored!.categories).toEqual(canonical!.categories);
+      expect(mirrored!.onlyGreatWeapons).toBe(canonical!.onlyGreatWeapons);
+      expect(mirrored!.excludeGreatWeapons).toBe(canonical!.excludeGreatWeapons);
+
+      expect(canonical!.useMirror).toBeFalsy();
+      expect(mirrored!.useMirror).toBe(true);
+    }
+  );
+
+  it("never asks the model for a left-handed pose", () => {
+    // The point of mirroring is that the model is only ever shown the easy
+    // case. A template that says "LEFT hand" has thrown that away — the model
+    // conflates the character's left with the left of the frame, which is the
+    // ambiguity this whole mechanism exists to route around.
+    for (const template of PROMPT_TEMPLATES) {
+      expect(
+        template.template,
+        `template ${template.id} names the LEFT side to the model`
+      ).not.toMatch(/\bLEFT\b/);
+    }
+  });
+
+  it("gives every mirrored template a pose reference", () => {
+    // Mirroring a prompt that does not pin the hand is a no-op: the character
+    // is flipped, the model puts the weapon wherever it likes, and the result
+    // is flipped back. `left-hand` was exactly this for a long time.
+    for (const template of PROMPT_TEMPLATES.filter((t) => t.useMirror)) {
+      expect(
+        template.poseRef,
+        `mirrored template ${template.id} has no pose reference`
+      ).toBeTruthy();
+    }
+  });
+
+  it("has no duplicate placements within a category", () => {
+    // Two templates that resolve to the same prompt, pose and mirror flag are
+    // two buttons doing one job, which is how the duplicates hid for so long.
+    const seen = new Map<string, string>();
+    for (const t of PROMPT_TEMPLATES) {
+      const signature = [
+        t.categories.join(","),
+        t.template,
+        t.poseRef ?? "",
+        String(t.useMirror ?? false),
+      ].join("|");
+      const previous = seen.get(signature);
+      expect(previous, `${t.id} duplicates ${previous}`).toBeUndefined();
+      seen.set(signature, t.id);
     }
   });
 });

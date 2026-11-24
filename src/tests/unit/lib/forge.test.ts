@@ -7,6 +7,7 @@ import {
   ForgeError,
   type ForgeDeps,
 } from "@/lib/forge";
+import { minCropRatio } from "@/lib/equipment";
 
 /**
  * Ported from the deleted `unit/api/generate.test.ts`. The route is gone — the
@@ -50,6 +51,7 @@ function makeDeps(
     imageOps: {
       flip: vi.fn(async () => new Blob(["flipped"])),
       cropTop: vi.fn(async () => new Blob(["cropped"])),
+      rotate: vi.fn(async () => new Blob(["rotated"])),
     },
     fetchImage: vi.fn(async () => new Blob(["source"])),
     ...overrides,
@@ -430,7 +432,9 @@ describe("forge", () => {
     );
     const sent = inputOf(subscribe);
     expect(sent.image_urls).toHaveLength(3);
-    expect(sent.prompt).toContain("Image 3 is ONLY a pose/position reference");
+    // The pose reference is only useful if the prompt says what it is for;
+    // otherwise image 3 reads as a second subject to blend in.
+    expect(sent.prompt).toMatch(/Image 3 is a plain grey mannequin/i);
   });
 
   it("fetches the pose reference from the static pose assets", async () => {
@@ -456,12 +460,162 @@ describe("forge", () => {
         equipmentImageUrl: "https://fal.media/sword.png",
         category: "worn-head",
         gripTarget: "none",
-        poseRef: "two-hands.png",
+        // No measured floor, so the framing alone decides.
+        poseRef: "unmeasured-pose.png",
+        characterFraming: "full-body",
+      },
+      deps
+    );
+    expect(deps.imageOps!.cropTop).toHaveBeenCalledWith(expect.any(Blob), 1.0);
+  });
+
+  it("never crops past the point where the pose disappears", async () => {
+    // Portrait framing asks for the top 35%. On `hip.png` the scabbard hangs
+    // between 35% and 90%, so honouring that would upload a reference of a
+    // head and shoulders holding nothing — and still charge for it.
+    const { deps } = makeDeps();
+    await forge(
+      {
+        ...BASE_INPUT,
+        equipmentImageUrl: "https://fal.media/sword.png",
+        category: "held-weapon",
+        gripTarget: "none",
+        poseRef: "hip.png",
         characterFraming: "portrait",
       },
       deps
     );
-    expect(deps.imageOps!.cropTop).toHaveBeenCalledWith(expect.any(Blob), 0.35);
+    expect(deps.imageOps!.cropTop).toHaveBeenCalledWith(
+      expect.any(Blob),
+      minCropRatio("hip.png")
+    );
+  });
+
+  it("still crops tighter than the floor when the character is full-body", () => {
+    // The floors are minimums, not targets — a full-body character should
+    // still get the whole reference.
+    expect(minCropRatio("hip.png")).toBeLessThanOrEqual(1.0);
+  });
+
+  // ── Inspecting the finished image ──
+
+  it("grades the image the user is shown, not the mirrored one", async () => {
+    // The check runs after the mirror-back. Grading the intermediate would
+    // judge a picture nobody ever sees, and get handedness backwards.
+    const checkResult = vi.fn(async () => ({ issues: [], checked: true }));
+    const { deps } = makeDeps({ checkResult });
+
+    const outcome = await forge(
+      { ...BASE_INPUT, mirrorCharacter: true, itemType: "longbow" },
+      deps
+    );
+
+    expect(checkResult).toHaveBeenCalledWith(outcome.imageUrl, {
+      itemType: "longbow",
+      category: "held-weapon",
+    });
+  });
+
+  it("returns the issues it found alongside the image", async () => {
+    const issues = [{ kind: "duplicate" as const, message: "Two of them." }];
+    const { deps } = makeDeps({
+      checkResult: vi.fn(async () => ({ issues, checked: true })),
+    });
+
+    const outcome = await forge(BASE_INPUT, deps);
+    expect(outcome.imageUrl).toBe(RESULT_URL);
+    expect(outcome.check.issues).toEqual(issues);
+  });
+
+  it("still returns the image when no inspector is supplied", async () => {
+    const { deps } = makeDeps();
+    const outcome = await forge(BASE_INPUT, deps);
+    expect(outcome.imageUrl).toBe(RESULT_URL);
+    expect(outcome.check).toEqual({ issues: [], checked: true });
+  });
+
+  // ── Standing a sideways weapon upright ──
+
+  /**
+   * Only bows and crossbows get rotated, and only when the analyser is
+   * confident. The risk being managed is that rotating on a wrong guess turns
+   * a working case into a broken one, so `diagonal` — the ambiguous answer —
+   * always means "leave it alone".
+   */
+  it("stands a sideways bow upright before sending it", async () => {
+    const { deps } = makeDeps();
+    await forge(
+      {
+        ...BASE_INPUT,
+        equipmentImageUrl: "https://fal.media/bow.png",
+        category: "held-weapon",
+        gripTarget: "none",
+        weapon: { shape: "bow", grip: "two-handed", isLarge: false },
+        axis: "horizontal",
+      },
+      deps
+    );
+    expect(deps.imageOps!.rotate).toHaveBeenCalledWith(expect.any(Blob), "cw");
+  });
+
+  it("leaves an upright bow alone", async () => {
+    const { deps } = makeDeps();
+    await forge(
+      {
+        ...BASE_INPUT,
+        equipmentImageUrl: "https://fal.media/bow.png",
+        category: "held-weapon",
+        gripTarget: "none",
+        weapon: { shape: "bow", grip: "two-handed", isLarge: false },
+        axis: "vertical",
+      },
+      deps
+    );
+    expect(deps.imageOps!.rotate).not.toHaveBeenCalled();
+  });
+
+  it("does not rotate a sword, whatever angle it was uploaded at", async () => {
+    // Blades read fine at any angle and the model reorients them happily;
+    // turning one on a guess risks breaking a case that already works.
+    const { deps } = makeDeps();
+    await forge(
+      {
+        ...BASE_INPUT,
+        equipmentImageUrl: "https://fal.media/sword.png",
+        category: "held-weapon",
+        gripTarget: "none",
+        weapon: { shape: "blade", grip: "versatile", isLarge: false },
+        axis: "horizontal",
+      },
+      deps
+    );
+    expect(deps.imageOps!.rotate).not.toHaveBeenCalled();
+  });
+
+  it("carries the grip quadrant round with the rotation", async () => {
+    // A crossbow stood level: the quadrant was measured against the upright
+    // image, so comparing the stale reading against the template's target
+    // would mirror the weapon for no reason the user can see.
+    const { deps } = makeDeps();
+    await forge(
+      {
+        ...BASE_INPUT,
+        equipmentImageUrl: "https://fal.media/crossbow.png",
+        category: "held-weapon",
+        // Rotating ccw sends bottom-left → bottom-right, which disagrees with
+        // the target and so must produce a horizontal flip.
+        gripQuadrant: "bottom-left",
+        gripTarget: "bottom-left",
+        weapon: { shape: "crossbow", grip: "two-handed", isLarge: false },
+        axis: "vertical",
+      },
+      deps
+    );
+    expect(deps.imageOps!.rotate).toHaveBeenCalledWith(expect.any(Blob), "ccw");
+    expect(deps.imageOps!.flip).toHaveBeenCalledWith(expect.any(Blob), {
+      flipH: true,
+      flipV: false,
+    });
   });
 
   it("ignores a pose reference when there is no equipment image", async () => {
@@ -507,6 +661,7 @@ describe("forge", () => {
           throw new Error("decode failed");
         }),
         cropTop: vi.fn(async () => new Blob(["cropped"])),
+        rotate: vi.fn(async () => new Blob(["rotated"])),
       },
     });
 
@@ -533,6 +688,7 @@ describe("forge", () => {
           throw new Error("decode failed");
         }),
         cropTop: vi.fn(async () => new Blob(["cropped"])),
+        rotate: vi.fn(async () => new Blob(["rotated"])),
       },
     });
 
@@ -549,7 +705,7 @@ describe("forge", () => {
       .mockRejectedValueOnce(new Error("decode failed"));
 
     const { deps } = makeDeps({
-      imageOps: { flip, cropTop: vi.fn(async () => new Blob(["cropped"])) },
+      imageOps: { flip, cropTop: vi.fn(async () => new Blob(["cropped"])), rotate: vi.fn(async () => new Blob(["rotated"])) },
     });
 
     const failure = await forge(
@@ -604,10 +760,30 @@ describe("buildPrompt", () => {
     );
   });
 
-  it("references both images when equipment is present", () => {
+  /**
+   * These assert behaviour rather than phrasing.
+   *
+   * The versions they replace matched exact sentences, which pinned the
+   * wording in place while saying nothing about whether the prompt covered
+   * the failures it needed to — all of them passed throughout a measured run
+   * that produced white backgrounds, duplicated weapons, and a crossbow with
+   * its limbs missing.
+   */
+  it("assigns a distinct role to each attached image", () => {
+    const result = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      hasPoseRef: true,
+    });
+    for (const image of ["Image 1", "Image 2", "Image 3"]) {
+      expect(result, `${image} has no stated role`).toContain(image);
+    }
+  });
+
+  it("never mentions image 3 when no pose reference is attached", () => {
+    // Describing an image that was not sent invites the model to invent one.
     const result = buildPrompt({ prompt: "Hold it", hasEquipment: true });
-    expect(result).toContain("Take the character from image 1");
-    expect(result).toContain("the exact item shown in image 2");
+    expect(result).not.toMatch(/image 3/i);
   });
 
   it("includes the equipment description when given", () => {
@@ -616,23 +792,95 @@ describe("buildPrompt", () => {
       hasEquipment: true,
       equipmentDescription: "a rusty dagger",
     });
-    expect(result).toContain("The equipment/item looks like: a rusty dagger.");
+    expect(result).toContain("a rusty dagger");
   });
 
-  it("adds the pose-only instruction only when a pose ref is used", () => {
-    const withPose = buildPrompt({
+  it("defends the background against the pose reference", () => {
+    // Results came back on flat white, having copied the mannequin's blank
+    // backdrop out of image 3.
+    const result = buildPrompt({
       prompt: "Hold it",
       hasEquipment: true,
       hasPoseRef: true,
     });
-    const withoutPose = buildPrompt({ prompt: "Hold it", hasEquipment: true });
-    expect(withPose).toContain("Image 3 is ONLY a pose/position reference");
-    expect(withoutPose).not.toContain("Image 3");
+    expect(result).toMatch(/background of image 1 exactly as it is/i);
+    expect(result).toMatch(/not its blank background/i);
   });
 
-  it("keeps the face-visibility instruction for equipment forges", () => {
+  it("asks for exactly one of the item, by name", () => {
+    // A mirrored bow forge produced two bows; nothing had ever said how many.
+    const result = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      itemType: "longbow",
+    });
+    expect(result).toContain("exactly one longbow");
+  });
+
+  it("demands the item match image 2 rather than a familiar substitute", () => {
+    // A crossbow came back as a rifle stock with its prod and limbs missing.
     const result = buildPrompt({ prompt: "Hold it", hasEquipment: true });
-    expect(result).toContain("the face must remain fully visible");
+    expect(result).toMatch(/do not substitute a more familiar version/i);
+  });
+
+  it("tells the model to remove a weapon the character already holds", () => {
+    // Uploads are usually finished character art, and finished character art
+    // is usually armed. Without this the model keeps the old weapon, or
+    // fuses it with the new one.
+    const result = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      itemType: "quarterstaff",
+      category: "held-weapon",
+    });
+    expect(result).toMatch(/already holding or carrying a weapon, REMOVE it/i);
+    expect(result).toMatch(/do not merge the two into one object/i);
+  });
+
+  it("does not talk about removing weapons when fitting a helmet", () => {
+    const result = buildPrompt({
+      prompt: "Wear it",
+      hasEquipment: true,
+      category: "worn-head",
+    });
+    expect(result).not.toMatch(/REMOVE it/i);
+  });
+
+  it("asks for the whole weapon in frame only when it is large", () => {
+    // A staff is taller than an upper-body crop, so fitting it means pulling
+    // the camera back — which the model will not do unless told it may.
+    const large = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      itemType: "quarterstaff",
+      isLarge: true,
+    });
+    const small = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      itemType: "dagger",
+      isLarge: false,
+    });
+    expect(large).toMatch(/Show the WHOLE of it, from end to end/i);
+    expect(large).toMatch(/Zoom out/i);
+    expect(small).not.toMatch(/Show the WHOLE of it/i);
+  });
+
+  it("protects the face for held items but not for worn ones", () => {
+    const held = buildPrompt({
+      prompt: "Hold it",
+      hasEquipment: true,
+      category: "held-weapon",
+    });
+    const worn = buildPrompt({
+      prompt: "Wear it",
+      hasEquipment: true,
+      category: "worn-head",
+    });
+    expect(held).toMatch(/face stays fully visible/i);
+    // A helmet is supposed to sit on the head; telling the model to keep the
+    // face clear of it is at best noise and at worst a contradiction.
+    expect(worn).not.toMatch(/face stays fully visible/i);
   });
 });
 

@@ -1,5 +1,49 @@
 import { describe, it, expect } from "vitest";
-import { calculateFlips } from "@/lib/generate-utils";
+import { calculateFlips, rotateQuadrant } from "@/lib/generate-utils";
+
+/**
+ * The quadrant has to travel with the pixels.
+ *
+ * It is reported against the uploaded image, and `calculateFlips` mirrors the
+ * artwork whenever it disagrees with the template's target. Rotate the image
+ * and leave the quadrant behind, and that comparison is made against a
+ * reading that no longer describes the picture — producing a mirrored weapon
+ * with nothing on screen to explain it.
+ */
+describe("rotateQuadrant", () => {
+  it("walks the corners clockwise", () => {
+    expect(rotateQuadrant("top-left", "cw")).toBe("top-right");
+    expect(rotateQuadrant("top-right", "cw")).toBe("bottom-right");
+    expect(rotateQuadrant("bottom-right", "cw")).toBe("bottom-left");
+    expect(rotateQuadrant("bottom-left", "cw")).toBe("top-left");
+  });
+
+  it("walks the corners anticlockwise", () => {
+    expect(rotateQuadrant("top-left", "ccw")).toBe("bottom-left");
+    expect(rotateQuadrant("bottom-left", "ccw")).toBe("bottom-right");
+    expect(rotateQuadrant("bottom-right", "ccw")).toBe("top-right");
+    expect(rotateQuadrant("top-right", "ccw")).toBe("top-left");
+  });
+
+  it("returns to the start after four turns", () => {
+    let quadrant = "bottom-left";
+    for (let i = 0; i < 4; i++) quadrant = rotateQuadrant(quadrant, "cw");
+    expect(quadrant).toBe("bottom-left");
+  });
+
+  it("is the inverse of itself in the other direction", () => {
+    for (const q of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+      expect(rotateQuadrant(rotateQuadrant(q, "cw"), "ccw")).toBe(q);
+    }
+  });
+
+  it("passes through anything it does not recognise", () => {
+    // `none` reaches here for worn items; inventing a corner for it would be
+    // worse than leaving it alone.
+    expect(rotateQuadrant("none", "cw")).toBe("none");
+    expect(rotateQuadrant("", "cw")).toBe("");
+  });
+});
 
 describe("calculateFlips", () => {
   // ── Bypass cases ──

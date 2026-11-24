@@ -7,7 +7,9 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/tests/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    exclude: ["src/tests/e2e/**", "node_modules/**"],
+    // `live/` talks to fal and spends money, so it is opt-in via
+    // `npm run test:live` rather than part of the default suite.
+    exclude: ["src/tests/e2e/**", "src/tests/live/**", "node_modules/**"],
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],

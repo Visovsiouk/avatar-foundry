@@ -4,6 +4,7 @@ import {
   fitToLongEdge,
   getDimensions,
   flipImage,
+  rotateQuarterTurn,
   cropTop,
   flattenOnWhite,
   hasTransparency,
@@ -34,6 +35,7 @@ function installFakeCanvas({
     fillStyle: "",
     translate: (...args: number[]) => ops.push({ op: "translate", args }),
     scale: (...args: number[]) => ops.push({ op: "scale", args }),
+    rotate: (...args: number[]) => ops.push({ op: "rotate", args }),
     fillRect: (...args: number[]) => ops.push({ op: "fillRect", args }),
     drawImage: (_img: unknown, ...args: number[]) =>
       ops.push({ op: "drawImage", args }),
@@ -151,6 +153,45 @@ describe("getDimensions", () => {
 });
 
 // ── flip (was sharp flop/flip) ──
+
+describe("rotateQuarterTurn", () => {
+  /**
+   * The output canvas must have width and height swapped. Getting that wrong
+   * does not throw — it crops the rotated image to the original box and loses
+   * the ends of a long weapon, which is exactly the thing being rescued.
+   */
+  it("swaps the canvas dimensions", async () => {
+    fake = installFakeCanvas({ width: 800, height: 600 });
+    await rotateQuarterTurn(sourceBlob(), "cw");
+    expect(fake.sizes[0]).toEqual({ width: 600, height: 800 });
+  });
+
+  it("translates by the new width before turning clockwise", async () => {
+    fake = installFakeCanvas({ width: 800, height: 600 });
+    await rotateQuarterTurn(sourceBlob(), "cw");
+    expect(fake.ops).toEqual([
+      { op: "translate", args: [600, 0] },
+      { op: "rotate", args: [Math.PI / 2] },
+      { op: "drawImage", args: [0, 0] },
+    ]);
+  });
+
+  it("translates by the new height before turning anticlockwise", async () => {
+    fake = installFakeCanvas({ width: 800, height: 600 });
+    await rotateQuarterTurn(sourceBlob(), "ccw");
+    expect(fake.ops).toEqual([
+      { op: "translate", args: [0, 800] },
+      { op: "rotate", args: [-Math.PI / 2] },
+      { op: "drawImage", args: [0, 0] },
+    ]);
+  });
+
+  it("emits a PNG", async () => {
+    fake = installFakeCanvas({ width: 10, height: 10 });
+    const out = await rotateQuarterTurn(sourceBlob(), "cw");
+    expect(out.type).toBe("image/png");
+  });
+});
 
 describe("flipImage", () => {
   it("returns the original blob untouched when no flip is needed", async () => {

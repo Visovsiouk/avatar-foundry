@@ -4,6 +4,26 @@ export interface FlipResult {
   reason: string;
 }
 
+/**
+ * Moves a grip quadrant with the image when it is rotated a quarter turn.
+ *
+ * Load-bearing. The quadrant is reported against the uploaded image, and
+ * `calculateFlips` mirrors the artwork whenever it disagrees with the
+ * template's target. Rotate the pixels without rotating the quadrant and the
+ * comparison is made against a reading that no longer describes the picture —
+ * which produces a mirrored weapon for a reason nothing on screen explains.
+ */
+export function rotateQuadrant(
+  quadrant: string,
+  direction: "cw" | "ccw"
+): string {
+  const clockwise = ["top-left", "top-right", "bottom-right", "bottom-left"];
+  const index = clockwise.indexOf(quadrant.trim().toLowerCase());
+  if (index === -1) return quadrant;
+  const step = direction === "cw" ? 1 : 3;
+  return clockwise[(index + step) % 4];
+}
+
 export function calculateFlips(
   category: string,
   gripQuadrant: string,

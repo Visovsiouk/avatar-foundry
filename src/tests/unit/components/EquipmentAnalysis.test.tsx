@@ -1,16 +1,23 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import EquipmentAnalysis from "@/components/EquipmentAnalysis";
+import EquipmentAnalysis, { nextGrip } from "@/components/EquipmentAnalysis";
+import type { WeaponClass } from "@/lib/weapon-class";
 
 const defaultProps = {
   itemType: "longsword",
   category: "held-weapon",
   gripQuadrant: "bottom-left",
   description: "A gleaming steel longsword",
+  weapon: {
+    shape: "blade",
+    grip: "versatile",
+    isLarge: false,
+  } satisfies WeaponClass,
   isAnalyzing: false,
   onItemTypeChange: vi.fn(),
   onCategoryChange: vi.fn(),
   onGripQuadrantChange: vi.fn(),
+  onWeaponChange: vi.fn(),
   onDescriptionChange: vi.fn(),
 };
 
@@ -52,6 +59,60 @@ describe("EquipmentAnalysis", () => {
 
     fireEvent.click(screen.getByText(/hilt/));
     expect(onGripQuadrantChange).toHaveBeenCalledWith("bottom-right");
+  });
+
+  /**
+   * Grip and size are correctable for the same reason the quadrant is: they
+   * change the output silently. Grip decides which placements exist at all,
+   * so a wrong answer removes the two-handed option with nothing on screen to
+   * explain the absence.
+   *
+   * They matter more than the others because the model genuinely cannot get
+   * size right from the image: an item alone on a blank background has no
+   * scale reference, and everything is framed to fill it. A sword-proportioned
+   * dagger came back marked large and was offered the ceremonial pose.
+   */
+  it("cycles the grip through all three values and back", () => {
+    expect(nextGrip("one-handed")).toBe("versatile");
+    expect(nextGrip("versatile")).toBe("two-handed");
+    expect(nextGrip("two-handed")).toBe("one-handed");
+  });
+
+  it("reports a corrected grip without disturbing the rest of the class", () => {
+    const onWeaponChange = vi.fn();
+    render(
+      <EquipmentAnalysis {...defaultProps} onWeaponChange={onWeaponChange} />
+    );
+
+    fireEvent.click(screen.getByText("1 or 2 hands"));
+    expect(onWeaponChange).toHaveBeenCalledWith({
+      shape: "blade",
+      grip: "two-handed",
+      isLarge: false,
+    });
+  });
+
+  it("reports a corrected size without disturbing the rest of the class", () => {
+    const onWeaponChange = vi.fn();
+    render(
+      <EquipmentAnalysis {...defaultProps} onWeaponChange={onWeaponChange} />
+    );
+
+    fireEvent.click(screen.getByText("normal size"));
+    expect(onWeaponChange).toHaveBeenCalledWith({
+      shape: "blade",
+      grip: "versatile",
+      isLarge: true,
+    });
+  });
+
+  it("hides the grip and size controls for worn items", () => {
+    // Neither means anything for a helmet, and offering them implies the
+    // placement list would change when it would not.
+    render(<EquipmentAnalysis {...defaultProps} category="worn-head" />);
+
+    expect(screen.queryByText("1 or 2 hands")).not.toBeInTheDocument();
+    expect(screen.queryByText("normal size")).not.toBeInTheDocument();
   });
 
   it("reports a corrected item type", () => {

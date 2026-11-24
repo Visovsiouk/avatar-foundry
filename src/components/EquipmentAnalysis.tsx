@@ -1,6 +1,7 @@
 "use client";
 
 import { getItemTypeOptions, gripArrow } from "@/lib/page-utils";
+import type { WeaponClass, WeaponGrip } from "@/lib/weapon-class";
 
 const CATEGORY_OPTIONS: { value: string; label: string }[] = [
   { value: "held-weapon", label: "Held Weapon" },
@@ -42,6 +43,26 @@ export function nextQuadrant(current: string): string {
   return QUADRANTS[(index + 1) % QUADRANTS.length];
 }
 
+/**
+ * Cycles how many hands the weapon takes.
+ *
+ * Editable for the same reason the grip quadrant is: it silently changes the
+ * output. Grip decides which placements are offered at all, so getting it
+ * wrong means the two-handed option simply is not there — and nothing on
+ * screen explains the absence.
+ */
+const GRIPS: WeaponGrip[] = ["one-handed", "versatile", "two-handed"];
+
+export function nextGrip(current: WeaponGrip): WeaponGrip {
+  return GRIPS[(GRIPS.indexOf(current) + 1) % GRIPS.length];
+}
+
+const GRIP_LABEL: Record<WeaponGrip, string> = {
+  "one-handed": "1 hand",
+  versatile: "1 or 2 hands",
+  "two-handed": "2 hands",
+};
+
 function orientationNote(category: string): string {
   if (category === "held-weapon") return "✓ Auto-orient enabled";
   if (category === "shield") return "✓ Arm-side orient";
@@ -53,12 +74,15 @@ interface EquipmentAnalysisProps {
   category: string;
   gripQuadrant: string;
   description: string;
+  /** Shape, grip and size — what decides which placements are offered. */
+  weapon: WeaponClass;
   isAnalyzing: boolean;
   /** The model's guesses are editable — it is right most of the time, and
    * wrong in ways the user can see at a glance. */
   onItemTypeChange: (itemType: string) => void;
   onCategoryChange: (category: string) => void;
   onGripQuadrantChange: (gripQuadrant: string) => void;
+  onWeaponChange: (weapon: WeaponClass) => void;
   onDescriptionChange: (description: string) => void;
 }
 
@@ -75,10 +99,12 @@ export default function EquipmentAnalysis({
   category,
   gripQuadrant,
   description,
+  weapon,
   isAnalyzing,
   onItemTypeChange,
   onCategoryChange,
   onGripQuadrantChange,
+  onWeaponChange,
   onDescriptionChange,
 }: EquipmentAnalysisProps) {
   const itemOptions = getItemTypeOptions(category);
@@ -161,6 +187,37 @@ export default function EquipmentAnalysis({
               hilt {gripArrow(gripQuadrant)}
             </button>
           )}
+
+          {/* How the weapon is held decides which placements exist at all.
+              The model cannot reliably judge an item's real size from a
+              picture of it alone — there is no scale reference on a blank
+              background, and everything is framed to fill it — so these two
+              are the fallback when it guesses wrong. */}
+          {category === "held-weapon" && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  onWeaponChange({ ...weapon, grip: nextGrip(weapon.grip) })
+                }
+                title="Click to correct — this decides which placements are offered"
+                className="text-xs px-2 py-1 rounded-full bg-forge-surface text-forge-muted font-body border border-forge-border hover:border-forge-accent/40 hover:text-forge-accent transition-all"
+              >
+                {GRIP_LABEL[weapon.grip]}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onWeaponChange({ ...weapon, isLarge: !weapon.isLarge })
+                }
+                title="Click to correct — large weapons get the ceremonial and on-back placements and a taller canvas"
+                className="text-xs px-2 py-1 rounded-full bg-forge-surface text-forge-muted font-body border border-forge-border hover:border-forge-accent/40 hover:text-forge-accent transition-all"
+              >
+                {weapon.isLarge ? "large" : "normal size"}
+              </button>
+            </>
+          )}
+
           <span className="text-[10px] text-forge-success font-body">
             {orientationNote(category)}
           </span>

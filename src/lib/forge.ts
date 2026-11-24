@@ -1,8 +1,17 @@
 import type { StorageSettings } from "@fal-ai/client";
 import { ASPECT_RATIO_SIZES, AspectRatio } from "./types";
-import { calculateFlips } from "./generate-utils";
+import { calculateFlips, rotateQuadrant } from "./generate-utils";
 import { resolveModelEndpoint } from "./models";
-import { cropRatioForFraming, cropTop, flipImage } from "./canvas-ops";
+import {
+  cropRatioForFraming,
+  cropTop,
+  flipImage,
+  rotateQuarterTurn,
+} from "./canvas-ops";
+import { rotationFor, type ItemAxis, type WeaponClass } from "./weapon-class";
+import { CLEAN, type SelfCheck } from "./self-check";
+import { describeError } from "./errors";
+import { minCropRatio } from "./equipment";
 
 /**
  * Client-side generation pipeline. This replaces `/api/generate` — under BYOK
@@ -59,11 +68,13 @@ export interface ForgeClient {
 export interface ImageOps {
   flip(blob: Blob, flips: { flipH: boolean; flipV: boolean }): Promise<Blob>;
   cropTop(blob: Blob, cropRatio: number): Promise<Blob>;
+  rotate(blob: Blob, direction: "cw" | "ccw"): Promise<Blob>;
 }
 
 export const canvasImageOps: ImageOps = {
   flip: flipImage,
   cropTop,
+  rotate: rotateQuarterTurn,
 };
 
 /**
@@ -95,7 +106,13 @@ export interface ForgeInput {
   prompt: string;
   model?: string;
   equipmentDescription?: string;
+  /** Names the item in the prompt, including in the "exactly one" clause. */
+  itemType?: string;
   category?: string;
+  /** Shape and grip. Absent means no rotation is attempted. */
+  weapon?: WeaponClass;
+  /** How the uploaded item is lying, so a sideways bow can be stood up. */
+  axis?: ItemAxis;
   gripQuadrant?: string;
   gripTarget?: string;
   aspectRatio?: string;
@@ -115,6 +132,15 @@ export interface ForgeDeps {
    * the browser — `result.requestId` is always empty because fal does not
    * expose the `x-fal-request-id` header to cross-origin reads. */
   onEnqueue?: (requestId: string) => void;
+  /**
+   * Grades the finished image. Injected rather than imported so a forge can
+   * run without spending a second vision call — the eval harness skips it,
+   * and the unit tests do not need it.
+   */
+  checkResult?: (
+    imageUrl: string,
+    item: { itemType: string; category: string }
+  ) => Promise<SelfCheck>;
 }
 
 export interface ForgeOutcome {
@@ -122,6 +148,9 @@ export interface ForgeOutcome {
   requestId: string;
   modelEndpoint: string;
   fullPrompt: string;
+  /** What inspecting the finished image turned up. Empty when no inspector
+   * was supplied, which is how the unit tests and old callers behave. */
+  check: SelfCheck;
 }
 
 export function resolveImageSize(aspectRatio: string | undefined): {
@@ -133,31 +162,110 @@ export function resolveImageSize(aspectRatio: string | undefined): {
   );
 }
 
-const POSE_INSTRUCTION =
-  " CRITICAL: Image 3 is ONLY a pose/position reference. The output MUST match the art style, colors, lighting, and background of image 1 EXACTLY. Completely ignore the style, colors, background, and appearance of the figure in image 3.";
-
-/** Assembles the model prompt. Wording is carried over verbatim — it is tuned. */
+/**
+ * Assembles the model prompt.
+ *
+ * Rewritten from a trailing pile of clauses into an explicit role assignment
+ * at the top, which is what BFL's own guidance recommends for multi-reference
+ * edits: say which image supplies structure and which supplies identity
+ * before you say anything else.
+ *
+ * Each rule here is pinned to a failure seen in a measured run:
+ *
+ * - **Background.** Results intermittently came back on flat white, having
+ *   copied the pose reference's blank backdrop instead of the character's
+ *   painted scene. The old wording mentioned the background once, in a
+ *   negative clause, at the very end.
+ * - **Duplication.** A mirrored bow forge produced two bows; the baseline's
+ *   left-hand sword produced two swords. Nothing in the prompt ever said how
+ *   many of the item there should be.
+ * - **Fidelity.** A crossbow came back as a rifle stock with its prod and
+ *   limbs missing — the model kept the silhouette it expected rather than the
+ *   one in image 2.
+ */
 export function buildPrompt({
   prompt,
   equipmentDescription = "",
   hasEquipment,
   hasPoseRef = false,
+  itemType = "",
+  category = "held-weapon",
+  isLarge = false,
 }: {
   prompt: string;
   equipmentDescription?: string;
   hasEquipment: boolean;
   hasPoseRef?: boolean;
+  itemType?: string;
+  category?: string;
+  /** Large weapons get an explicit "fit the whole thing in" instruction. */
+  isLarge?: boolean;
 }): string {
+  /** Both the description and the templates already end in a full stop, so
+   * appending one produced "flared base.." and "full length and size..". */
+  const sentence = (text: string) => text.trim().replace(/\.+$/, "") + ".";
+
   const equipDesc = equipmentDescription
-    ? ` The equipment/item looks like: ${equipmentDescription}.`
+    ? ` It looks like: ${sentence(equipmentDescription)}`
     : "";
 
   if (!hasEquipment) {
     return `${prompt}.${equipDesc} Preserve the art style, proportions, face, and overall composition.`;
   }
 
-  const poseInstruction = hasPoseRef ? POSE_INSTRUCTION : "";
-  return `Take the character from image 1 and equip them with the exact item shown in image 2.${equipDesc} ${prompt}.${poseInstruction} The item must match the reference in image 2 exactly — same design, shape, colors, materials, and details. Preserve the art style, proportions, face, and composition of image 1. The item should look naturally integrated as if part of the original artwork. IMPORTANT: Position the weapon so it does not cover or obscure the character's face — the face must remain fully visible.`;
+  const item = itemType || "item";
+  const isHeld = category === "held-weapon" || category === "shield";
+
+  const roles = [
+    `Image 1 is the ONLY source of the character and the scene. Keep its art style, colour palette, lighting and brushwork, and keep the character's face, hair, body and clothing exactly as they are. Keep the background of image 1 exactly as it is — do not replace it, do not simplify it, and do not flatten it to a plain or white backdrop.`,
+    `Image 2 is the ONLY source of the ${item}. Reproduce it exactly — the same design, silhouette, proportions, colours and materials, including every part of it. Do not substitute a more familiar version of the object.`,
+  ];
+
+  if (hasPoseRef) {
+    // The reference is a grey mannequin on white. Everything about it except
+    // the limb positions is something the result must not inherit.
+    roles.push(
+      `Image 3 is a plain grey mannequin, included only to show a pose. Copy ONLY the position of its limbs, hands and fingers. Take nothing else from image 3 — not its grey colour, not its blank background, not its body, face or proportions.`
+    );
+  }
+
+  return [
+    `Edit the character in image 1 so they are equipped with the ${item} from image 2.${equipDesc}`,
+    ``,
+    `HOW TO USE EACH IMAGE:`,
+    ...roles.map((role) => `- ${role}`),
+    ``,
+    `PLACEMENT: ${sentence(prompt)}`,
+    ``,
+    // Characters arrive already armed far more often than not — the obvious
+    // thing to upload is finished character art, and finished character art
+    // is usually holding something. Nothing here used to say to take it off.
+    // "Keep their clothing exactly as it is" reads as including it, and the
+    // "exactly one" line below is a count rather than an instruction, so the
+    // model would keep the old weapon, or fuse the two into one object.
+    ...(isHeld
+      ? [
+          `If the character in image 1 is already holding or carrying a weapon, REMOVE it completely. The ${item} from image 2 replaces it. Do not leave the old weapon anywhere in the picture, do not leave a second weapon on their back or belt, and do not merge the two into one object — no part of the old weapon survives.`,
+          ``,
+        ]
+      : []),
+    `The finished image contains exactly one ${item} and no other weapons or duplicates.`,
+    `The ${item} looks naturally integrated, as though it were part of the original artwork.`,
+    // Only for large weapons, matching the warning the UI already shows. A
+    // staff or polearm is taller than an upper-body crop, so fitting it means
+    // pulling the camera back — which has to be allowed explicitly or the
+    // model keeps the framing and runs the weapon off the edge instead.
+    ...(isLarge
+      ? [
+          `The ${item} is long. Show the WHOLE of it, from end to end, inside the frame — neither end is cut off by the edge of the picture. Zoom out and show more of the character and more space around them if that is what it takes.`,
+        ]
+      : []),
+    ...(isHeld
+      ? [
+          `The character's face stays fully visible — the ${item} must not cover or obscure it.`,
+        ]
+      : []),
+  ].join("\n");
 }
 
 /** Pulls the image URL out of the two response shapes fal returns. */
@@ -177,9 +285,7 @@ async function fetchBlob(url: string, deps: ForgeDeps): Promise<Blob> {
   return deps.fetchImage(url);
 }
 
-function reason(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+const reason = describeError;
 
 /**
  * Fetch an image, mirror it, and upload the result on the user's key.
@@ -205,8 +311,40 @@ async function applyFlips(
     const flipped = await imageOps.flip(source, flips);
     return await deps.client.storage.upload(flipped, { lifecycle });
   } catch (err) {
+    // The wrapped message is for the user; this is for whoever has to work out
+    // why. Canvas failures in particular arrive stripped of everything but a
+    // name, so the raw object is worth more than the string we build from it.
+    console.error(`[Forge] Reorienting the ${subject} failed:`, err);
     throw new ForgeError(
       `Could not reorient the ${subject}, which would have put the grip on the wrong side. Nothing was generated and you have not been charged. (${reason(err)})`
+    );
+  }
+}
+
+/**
+ * Rotate an image a quarter turn and upload the result.
+ *
+ * Fails loudly for the same reason {@link applyFlips} does: this runs before
+ * the model is invoked, so raising costs nothing, and the alternative is
+ * sending a sideways weapon against an upright pose reference.
+ */
+async function applyRotation(
+  imageUrl: string,
+  direction: "cw" | "ccw",
+  deps: ForgeDeps,
+  subject: string
+): Promise<string> {
+  const imageOps = deps.imageOps ?? canvasImageOps;
+  try {
+    const source = await fetchBlob(imageUrl, deps);
+    const rotated = await imageOps.rotate(source, direction);
+    return await deps.client.storage.upload(rotated, {
+      lifecycle: INTERMEDIATE_LIFECYCLE,
+    });
+  } catch (err) {
+    console.error(`[Forge] Rotating the ${subject} failed:`, err);
+    throw new ForgeError(
+      `Could not stand the ${subject} upright, which would have left it lying on its side. Nothing was generated and you have not been charged. (${reason(err)})`
     );
   }
 }
@@ -227,7 +365,13 @@ async function preparePoseRef(
   const imageOps = deps.imageOps ?? canvasImageOps;
   try {
     const source = await fetchBlob(`/poses/${poseRef}`, deps);
-    const cropRatio = cropRatioForFraming(characterFraming);
+    // Never crop past the point where the hands or the prop disappear — a
+    // reference with the pose cropped out of it is worse than none, because
+    // it still costs an input image and still influences the result.
+    const cropRatio = Math.max(
+      cropRatioForFraming(characterFraming),
+      minCropRatio(poseRef)
+    );
     const cropped = await imageOps.cropTop(source, cropRatio);
     const url = await deps.client.storage.upload(cropped, {
       lifecycle: INTERMEDIATE_LIFECYCLE,
@@ -237,6 +381,7 @@ async function preparePoseRef(
     );
     return url;
   } catch (err) {
+    console.error(`[Forge] Preparing pose reference ${poseRef} failed:`, err);
     throw new ForgeError(
       `The pose reference for this placement could not be loaded, so the result would not have matched the pose you picked. Nothing was generated and you have not been charged. (${reason(err)})`
     );
@@ -267,6 +412,8 @@ export async function forge(
     mirrorCharacter = false,
     poseRef = "",
     characterFraming = "upper-body",
+    weapon,
+    axis = "diagonal",
   } = input;
 
   const imageSize = resolveImageSize(aspectRatio);
@@ -290,14 +437,33 @@ export async function forge(
   // ── Auto-orient equipment image ──
   let finalEquipmentUrl = equipmentImageUrl;
   if (equipmentImageUrl) {
+    // Stand the item up first, where its shape has an orientation we can be
+    // confident about. Mirroring alone could put a grip on the correct side
+    // but never on the correct axis, so a bow uploaded lying flat reached the
+    // model flat, against a pose reference of an upright one.
+    let quadrant = gripQuadrant;
+    const turn = weapon ? rotationFor(weapon, axis) : null;
+    if (turn) {
+      deps.onProgress?.(`Standing the ${weapon!.shape} upright (${turn})`);
+      finalEquipmentUrl = await applyRotation(
+        finalEquipmentUrl!,
+        turn,
+        deps,
+        "equipment image"
+      );
+      // The quadrant was reported against the un-rotated image, and
+      // `calculateFlips` is about to compare it with the template's target.
+      quadrant = rotateQuadrant(quadrant, turn);
+    }
+
     const { flipH, flipV, reason } = calculateFlips(
       category,
-      gripQuadrant,
+      quadrant,
       gripTarget
     );
     deps.onProgress?.(reason);
     finalEquipmentUrl = await applyFlips(
-      equipmentImageUrl,
+      finalEquipmentUrl!,
       { flipH, flipV },
       INTERMEDIATE_LIFECYCLE,
       deps,
@@ -323,6 +489,9 @@ export async function forge(
     equipmentDescription,
     hasEquipment: !!finalEquipmentUrl,
     hasPoseRef,
+    itemType: input.itemType,
+    category,
+    isLarge: weapon?.isLarge ?? false,
   });
 
   let requestId = "";
@@ -379,5 +548,20 @@ export async function forge(
     }
   }
 
-  return { imageUrl, requestId, modelEndpoint, fullPrompt };
+  // ── Inspect what came back ──
+  // Deliberately last, after the mirror-back: the point is to grade the image
+  // the user is actually shown, and a mirrored one would be graded on the
+  // wrong orientation. Never throws — a picture that could not be inspected
+  // is still the picture they paid for.
+  const check = deps.checkResult
+    ? await deps.checkResult(imageUrl, { itemType: input.itemType ?? "", category })
+    : CLEAN;
+
+  if (check.issues.length > 0) {
+    deps.onProgress?.(
+      `Self-check found: ${check.issues.map((i) => i.kind).join(", ")}`
+    );
+  }
+
+  return { imageUrl, requestId, modelEndpoint, fullPrompt, check };
 }

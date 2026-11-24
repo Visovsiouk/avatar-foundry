@@ -29,6 +29,8 @@ import {
   AspectRatio,
 } from "@/lib/types";
 import { forge, fetchImageBlob, ForgeError } from "@/lib/forge";
+import { describeError } from "@/lib/errors";
+import { checkResult, type ResultIssue } from "@/lib/self-check";
 import { makeThumbnail } from "@/lib/canvas-ops";
 import type { StoredGeneration } from "@/lib/gallery-store";
 
@@ -51,6 +53,9 @@ export default function Home() {
   /** Generated but uncorrectable — offered, never shown as the result. */
   const [recoveredImage, setRecoveredImage] = useState("");
   const [latestResult, setLatestResult] = useState("");
+  /** What inspecting the finished image turned up — shown as a warning beside
+   * the result, never as a reason to withhold it. */
+  const [resultIssues, setResultIssues] = useState<ResultIssue[]>([]);
   const [selectedResult, setSelectedResult] =
     useState<GenerationResult | null>(null);
 
@@ -119,6 +124,7 @@ export default function Home() {
 
     setError("");
     setRecoveredImage("");
+    setResultIssues([]);
     setIsGenerating(true);
     setLatestResult("");
 
@@ -128,6 +134,8 @@ export default function Home() {
       itemType: equipment.itemType,
       category: equipment.category,
       gripQuadrant: equipment.gripQuadrant,
+      weapon: equipment.weapon,
+      axis: equipment.axis,
       gripTarget,
       aspectRatio,
       mirrorCharacter,
@@ -147,8 +155,11 @@ export default function Home() {
           client: key.client,
           fetchImage: fetchImageBlob,
           onProgress: (message) => console.log("[Forge]", message),
+          checkResult: (url, item) => checkResult(key.client!, url, item),
         }
       );
+
+      setResultIssues(outcome.check.issues);
 
       // The gallery renders from this, so it is made before the record is
       // saved rather than lazily afterwards. An empty blob falls the grid back
@@ -180,7 +191,12 @@ export default function Home() {
 
       setLatestResult(outcome.imageUrl);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      // `err.message` alone used to swallow the most actionable failures there
+      // are: a fal error carries its reason in `body.detail`, not `message`, so
+      // an exhausted balance or a locked account reached the user as a blank
+      // banner. `describeError` digs that out.
+      console.error("[Forge] Generation failed:", err);
+      setError(describeError(err));
       // A forge that failed *after* the model ran still produced pixels the
       // user paid for. Offer them rather than dropping them on the floor.
       if (err instanceof ForgeError && err.recoveredImageUrl) {
@@ -318,10 +334,12 @@ export default function Home() {
                 category={equipment.category}
                 gripQuadrant={equipment.gripQuadrant}
                 description={equipment.description}
+                weapon={equipment.weapon}
                 isAnalyzing={equipment.isAnalyzing}
                 onItemTypeChange={equipment.changeItemType}
                 onCategoryChange={equipment.changeCategory}
                 onGripQuadrantChange={equipment.setGripQuadrant}
+                onWeaponChange={equipment.setWeapon}
                 onDescriptionChange={equipment.setDescription}
               />
             )}
@@ -335,6 +353,7 @@ export default function Home() {
                 onPoseRefChange={setPoseRef}
                 itemType={equipment.itemType}
                 itemCategory={equipment.category}
+                weapon={equipment.weapon}
               />
             )}
 
@@ -365,6 +384,7 @@ export default function Home() {
           <LatestResultPanel
             imageUrl={latestResult}
             isGenerating={isGenerating}
+            issues={resultIssues}
             onDetails={latest ? () => setSelectedResult(latest) : undefined}
             onReuse={latest ? () => handleReuse(latest) : undefined}
           />

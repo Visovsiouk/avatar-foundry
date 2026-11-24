@@ -74,6 +74,22 @@ function contentSecurityPolicy() {
 // BYOK that stays true: the optimizer would proxy the user's artwork through
 // our server, which is the one thing this architecture exists to avoid.
 const nextConfig = {
+  /**
+   * Hands `FAL_KEY` to the `/eval` harness in development only.
+   *
+   * The harness fires dozens of generations per run, so re-pasting a key by
+   * hand each time is friction that gets the harness skipped — and a harness
+   * nobody runs is worth nothing. This does inline the key into the dev client
+   * bundle, which is why it is gated three ways: `isDev` here, a `NODE_ENV`
+   * check in the route, and the variable being absent from `.env.example` for
+   * production deploys. The normal app path never reads it — users still paste
+   * their own key, which is the whole BYOK premise.
+   */
+  env:
+    isDev && process.env.FAL_KEY
+      ? { NEXT_PUBLIC_EVAL_FAL_KEY: process.env.FAL_KEY }
+      : {},
+
   async headers() {
     return [
       {

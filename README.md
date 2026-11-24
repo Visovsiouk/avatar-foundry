@@ -28,10 +28,12 @@ A forge costs roughly **$0.08** on your fal account at the default model.
 - **Centred grips are not guessed at** — A vertically oriented item (an upright staff, a spear) has its grip *on* the centre line, so "which quadrant" has no answer. Asked anyway, the router picks a side arbitrarily and the item gets mirrored on a coin toss. The model can now answer `bottom-center`, which resolves to the side that produces no flip.
 - **Character framing detection** — Detects full-body, upper-body, portrait, or close-up, and crops the pose reference to match so the model doesn't zoom out
 - **Smart grip alignment** — Computes horizontal/vertical flips to orient the weapon grip correctly for the chosen pose
-- **19 pose templates** — Held weapons (one-hand, two-hand, at hip, on back, ceremonial), bows (draw left/right), longbows, shields (left/right arm), worn armor (head, body, hands, feet), and accessories
-- **12 pose reference images** — Guide the model on hand and arm placement, cropped dynamically based on character framing
-- **Mirror mode** — Mirrors the character for left-hand poses, then flips the result back; diffusion models handle right-handed poses far better
-- **Great weapon detection** — Distinguishes greatswords, halberds, longbows, etc. for appropriate pose filtering
+- **23 pose templates** — Held weapons (one-hand, two-hand, at hip, on back, ceremonial), bows (draw and at-rest), longbows, crossbows (shouldered and at-rest), shields, worn armor (head, body, hands, feet), and accessories
+- **Pose references per weapon shape** — Two hands on a greatsword hilt look nothing like two hands on a polearm shaft or a shouldered crossbow, so each gets its own reference. All of them are generated from one anchor pose by [`scripts/generate-assets.mjs`](scripts/generate-assets.mjs), which keeps the mannequin, lighting and backdrop identical across the set
+- **Mirror mode** — Models conflate "the character's left hand" with "the left of the frame", so the pipeline never asks: it mirrors the character, generates the easy right-handed case, and flips the result back. Left-handed templates are *derived* from right-handed ones by `mirrorOf()` rather than written by hand, because mirroring has to happen exactly once — mirror the character, point at the opposite asset and say "LEFT" in the prompt, and the flips cancel out into a duplicate of the right-handed result
+- **Classification, not naming** — Placements are selected from a weapon's shape (blade, axe, polearm, bow, crossbow, shield) and grip (one-handed, versatile, two-handed), not from its name. The vision model is unreliable about names — it reads a zweihander as a "longsword" — and routing on the name meant a misread silently removed the two-handed placements. "Does this need both hands?" is a question about a picture; "is this a greatsword?" is a question about D&D
+- **Post-generation self-check** — Every result goes back through the vision model: is there exactly one weapon, is the face clear, do the hands look like hands, is the item complete? Problems appear as a warning beside the image, never as a reason to withhold it — you paid for those pixels. The first version of this prompt confidently reported *one* bow in a picture of two, so [a live test](src/tests/live/self-check.live.test.ts) pins it against real images
+- **Weapon orientation** — A bow uploaded lying on its side is stood upright before it is sent, and the grip quadrant is rotated with it. Only bows and crossbows, which have an orientation worth being confident about
 - **Aspect ratio selection** — 6 output sizes, suggested from the weapon type and the character's proportions
 - **Persistent gallery** — Generations are saved on your device with a local thumbnail and the full parameter set, so the gallery survives a reload and renders offline
 - **ZIP export** — Download every full-size image plus a `manifest.json` of the settings that produced them
@@ -103,7 +105,9 @@ src/
     ├── analysis.ts                     # Equipment + framing, via fal's vision router
     ├── api-key.ts                      # fal key storage and validation
     ├── canvas-ops.ts                   # Flip, crop, flatten, resize, thumbnail
-    ├── equipment.ts                    # 19 pose templates and grip vocabulary
+    ├── equipment.ts                    # 23 pose templates and grip vocabulary
+    ├── errors.ts                       # Digs the real cause out of SDK errors
+    ├── eval-matrix.ts                  # Fixture grid for the /eval harness
     ├── fal-browser.ts                  # Per-key fal client
     ├── forge.ts                        # The generation pipeline
     ├── gallery-export.ts               # ZIP + manifest
@@ -111,24 +115,51 @@ src/
     ├── generate-utils.ts               # calculateFlips
     ├── models.ts                       # Model endpoints
     ├── pricing.ts                      # Verified per-model rates
-    └── vlm.ts                          # Tolerant JSON parsing for the router
+    ├── vlm.ts                          # Tolerant JSON parsing for the router
+    └── weapon-class.ts                 # Shape and grip — what drives placements
+scripts/
+├── asset-manifest.mjs                  # The prompt behind every generated image
+└── generate-assets.mjs                 # Renders pose refs and eval fixtures
 public/
-└── poses/                              # 12 pose reference images
+├── eval/                               # Fixtures for the generation harness
+└── poses/                              # Pose reference images
 ```
+
+### Measuring generation quality
+
+`/eval` (development only) runs a fixture grid — weapon class × placement ×
+character framing, around 70 generations — through the real pipeline on your
+own key, and exports the images plus every resolved prompt as a zip. Run it
+before and after a change to a prompt or a pose asset and compare.
+
+It exists because judging by eye on whatever weapon happens to be open
+conflates "this prompt is better" with "this roll was luckier", and the paths
+that break are the ones nobody reaches for when spot-checking. The run that
+motivated the current pose set found three UI buttons that were duplicates of
+three others, a left-handed forge that produced two swords, and a crossbow
+rendered as a rifle with no limbs — none of which a casual look had surfaced.
 
 ### Generation Pipeline
 
 All client-side, on the user's key:
 
 1. **Character upload** — Goes straight to fal storage. Framing detected, proportions measured.
-2. **Equipment upload** — Flattened onto white, downscaled, and identified; grip quadrant recorded.
-3. **Template selection** — Filters the 19 templates by category and weapon size.
+2. **Equipment upload** — Flattened onto white and identified: item type, category, grip quadrant, and the weapon's shape and grip.
+3. **Template selection** — `resolveTemplates()` filters the 23 templates by category and by weapon class, and picks the pose reference matching the weapon's shape.
 4. **Forge** — `lib/forge.ts`:
    - Mirrors the character if the template is a left-hand pose
    - Flips the equipment image to align the grip with the target quadrant
    - Crops the pose reference to the character's framing
    - Sends 1–3 images to FLUX 2 Edit with the assembled prompt
    - Mirrors the result back if the character was mirrored
+
+The prompt assigns an explicit role to each attached image before saying
+anything else — image 1 is the only source of the character *and the
+background*, image 2 is the only source of the item, image 3 contributes limb
+positions and nothing else. Each clause there is pinned to a measured failure:
+results coming back on flat white having copied the mannequin's backdrop, a
+mirrored forge producing two bows, and a crossbow losing its prod because the
+model substituted the silhouette it expected.
 
 If any step before generation fails, the forge stops with an error rather than producing a picture that is wrong in a way you can't see. You are not charged for a run that refuses.
 
@@ -147,8 +178,14 @@ Browser storage is not a backup — use **Export all** for anything you want to 
 
 ```bash
 npm run test:run     # unit tests
+npm run test:live    # calls fal for real; skips without FAL_E2E_KEY
 npm run test:e2e     # end-to-end; specs that spend money skip without FAL_E2E_KEY
 ```
+
+`test:live` exists for the one thing mocks cannot cover: whether a prompt
+gets the right answer out of the model. A unit test can prove that a reported
+count of two becomes a "duplicate" warning; only a real call can show that the
+model says two when there are two. The first self-check prompt said one.
 
 ## Deployment
 

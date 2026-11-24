@@ -7,6 +7,7 @@ import {
   type ForgeCostInput,
 } from "@/lib/pricing";
 import { cropRatioForFraming, getDimensions } from "@/lib/canvas-ops";
+import { minCropRatio } from "@/lib/equipment";
 import { ASPECT_RATIO_SIZES, type AspectRatio, type ModelOption } from "@/lib/types";
 
 /**
@@ -92,13 +93,17 @@ export function useForgeCost({
   if (equipmentSize) inputs.push(equipmentSize);
   if (poseSize) {
     // The reference is cropped to the character's framing before upload, so
-    // only the kept portion is ever billed.
+    // only the kept portion is ever billed. This has to use the same clamp
+    // `forge` applies — quoting the unclamped crop would under-bill every
+    // pose whose floor is higher than the framing asks for, which is most of
+    // them at portrait framing.
+    const cropRatio = Math.max(
+      cropRatioForFraming(characterFraming),
+      minCropRatio(poseRef)
+    );
     inputs.push({
       width: poseSize.width,
-      height: Math.max(
-        1,
-        Math.round(poseSize.height * cropRatioForFraming(characterFraming))
-      ),
+      height: Math.max(1, Math.round(poseSize.height * cropRatio)),
     });
   }
 

@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import {
   describeEquipment,
+  DEFAULT_AXIS,
   DEFAULT_CATEGORY,
   DEFAULT_GRIP_QUADRANT,
   type AnalysisClient,
@@ -10,6 +11,11 @@ import {
 import { getItemTypeOptions } from "@/lib/page-utils";
 import { makeThumbnail, getDimensions } from "@/lib/canvas-ops";
 import type { ImageSize } from "@/lib/pricing";
+import {
+  inferWeaponClass,
+  type ItemAxis,
+  type WeaponClass,
+} from "@/lib/weapon-class";
 
 interface UseEquipmentAnalysisOptions {
   /** Analysis runs on the user's fal key, same as generation. Null before a
@@ -43,6 +49,17 @@ export function useEquipmentAnalysis({
   const [itemType, setItemType] = useState("");
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [gripQuadrant, setGripQuadrant] = useState(DEFAULT_GRIP_QUADRANT);
+  /**
+   * Shape and grip, which decide the placements on offer.
+   *
+   * Held separately from `itemType` because they are no longer derived from
+   * it: a correction to the name is cosmetic, a correction here changes which
+   * buttons appear. Defaults to the name-derived guess so the state is never
+   * empty.
+   */
+  const [weapon, setWeapon] = useState<WeaponClass>(() => inferWeaponClass(""));
+  /** How the uploaded item is lying — drives the stand-it-upright step. */
+  const [axis, setAxis] = useState<ItemAxis>(DEFAULT_AXIS);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   /** Clears what the model decided, without touching the image itself. */
@@ -51,6 +68,8 @@ export function useEquipmentAnalysis({
     setCategory(DEFAULT_CATEGORY);
     setGripQuadrant(DEFAULT_GRIP_QUADRANT);
     setDescription("");
+    setWeapon(inferWeaponClass(""));
+    setAxis(DEFAULT_AXIS);
   }, []);
 
   const analyze = useCallback(
@@ -63,6 +82,8 @@ export function useEquipmentAnalysis({
         setCategory(data.category);
         setGripQuadrant(data.gripQuadrant);
         setDescription(data.description);
+        setWeapon(data.weapon);
+        setAxis(data.axis);
         onItemChanged?.(data.itemType, data.category);
       } catch (err) {
         console.error("[Describe] Request failed:", err);
@@ -100,6 +121,10 @@ export function useEquipmentAnalysis({
   const changeItemType = useCallback(
     (next: string) => {
       setItemType(next);
+      // Picking the item type by hand is a strong signal: the user is telling
+      // us what the thing is, so re-derive how it is held from that rather
+      // than keeping a classification made from a picture we read wrongly.
+      setWeapon(inferWeaponClass(next));
       onItemChanged?.(next, category);
     },
     [category, onItemChanged]
@@ -136,10 +161,13 @@ export function useEquipmentAnalysis({
     itemType,
     category,
     gripQuadrant,
+    weapon,
+    axis,
     isAnalyzing,
     accept,
     setDescription,
     setGripQuadrant,
+    setWeapon,
     changeItemType,
     changeCategory,
     resetAnalysis,

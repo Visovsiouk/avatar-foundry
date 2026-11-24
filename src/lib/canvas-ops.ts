@@ -113,6 +113,39 @@ export async function flipImage(
 }
 
 /**
+ * Rotates by a quarter turn, swapping width and height.
+ *
+ * Exists for weapons uploaded lying on their side. The orientation pipeline
+ * only ever mirrored — `calculateFlips` can put a grip on the correct side
+ * but cannot stand an item upright — so a bow photographed horizontally was
+ * handed to the model horizontally, against a pose reference showing a
+ * vertical one. Quarter turns only: anything finer would need resampling and
+ * would soften the artwork for no benefit, since the cases that matter are
+ * all 90°.
+ */
+export async function rotateQuarterTurn(
+  blob: Blob,
+  direction: "cw" | "ccw"
+): Promise<Blob> {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = canvasOf(bitmap.height, bitmap.width);
+    const ctx = contextOf(canvas);
+    if (direction === "cw") {
+      ctx.translate(bitmap.height, 0);
+      ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(0, bitmap.width);
+      ctx.rotate(-Math.PI / 2);
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    return await toPngBlob(canvas);
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+/**
  * Replaces `sharp().extract({ left: 0, top: 0, width, height })` — keeps the
  * top `cropRatio` of the image at full width.
  */
