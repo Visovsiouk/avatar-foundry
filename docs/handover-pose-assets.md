@@ -294,9 +294,43 @@ Add those and A–F become a red test list rather than a reading exercise.
    ~700 KB) — but confirm with the user, they are documented as kept for
    reference in `public/poses/README.md`.
 
+## Known gaps elsewhere — not pose assets, but do not trip over them
+
+Out of scope for this brief. Listed so they are not rediscovered as
+surprises, or fixed twice.
+
+1. **The cost figure understates by one vision call per forge.**
+   `estimateForgeCost` in [`src/lib/pricing.ts`](../src/lib/pricing.ts) prices
+   only the FLUX call's megapixels. The post-generation self-check added a
+   `fal-ai/any-llm/vision` call to every forge and the estimate was never
+   updated. The equipment and framing analyses are likewise unpriced, though
+   those are per-upload rather than per-forge. This matters beyond the few
+   cents: `pricing.ts` states that "a figure presented as certain is a figure
+   nobody re-checks", and the certain figure is now wrong.
+
+2. **Self-check results are not persisted.** `ForgeOutcome.check` drives a
+   warning beside the latest result and is then discarded —
+   `StoredGeneration` in [`src/lib/gallery-store.ts`](../src/lib/gallery-store.ts)
+   has no field for it. Reopen a flagged generation from the gallery and the
+   warning is gone.
+
+3. **Worn items are untested by the harness.** `WEAPON_FIXTURES` in
+   [`src/lib/eval-matrix.ts`](../src/lib/eval-matrix.ts) is twelve weapons and
+   a shield — no helmet, armour, gauntlets, boots or amulet. Five of the
+   twenty-three templates have never been exercised. This is the same blind
+   spot that hid the "character already holding something" bug: fixtures were
+   built for the paths under active debugging.
+
+4. **The e2e suite needs `npx playwright install` first.** It had never run in
+   this environment, which is how a strict-mode violation survived in
+   `upload-flow.spec.ts` from the day it was written. Fixed in `06d491a`, but
+   check the browser is present before trusting a green run.
+
 ## Verifying
 
-- `npm run test:run` — 597 unit tests, all green before you start.
+- `npm run test:run` — 600 unit tests, all green before you start.
+- `npm run test:e2e` — 7 pass, 10 skip without `FAL_E2E_KEY`. Needs
+  `npx playwright install chromium` on a fresh machine.
 - `npm run test:live` — opt-in, needs `FAL_E2E_KEY`, calls fal for real.
 - **`/eval`** (dev only) runs a fixture grid through the real pipeline and
   flags bad results via the post-generation self-check. This is the only way to
