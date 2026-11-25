@@ -488,6 +488,74 @@ describe("placement routing survives a misread name", () => {
     expect(resolved.map((t) => t.id)).not.toContain("at-hip");
   });
 
+  /**
+   * What each pose asset actually depicts, read off the images.
+   *
+   * The thing no other test knows. `poseRef` points at a file that exists and
+   * is wired to the right template — and that file can still be a picture of
+   * a longsword being handed to someone holding an axe. An audit found 19
+   * such pairings: only `two-hands` ever gained per-shape references, so
+   * every other placement showed a sword whatever the weapon was.
+   */
+  const DEPICTS: Record<string, string> = {
+    "great/right-hand-great.png": "blade",
+    "great/ceremonial.png": "blade",
+    "great/on-back.png": "blade",
+    "hip.png": "blade",
+    "two-hands/sword.png": "blade",
+    "two-hands/axe.png": "axe-or-hammer",
+    "two-hands/polearm.png": "polearm",
+    "two-hands/crossbow.png": "crossbow",
+    "rest/staff-right.png": "polearm",
+    "bow/draw-right.png": "bow",
+    "bow/rest-right.png": "bow",
+    "bow/crossbow-rest.png": "crossbow",
+    "shield/shield-right.png": "shield",
+  };
+
+  it("knows what every wired pose asset depicts", () => {
+    // Guards the table above against going stale when an asset is added.
+    for (const category of EQUIPMENT_CATEGORIES) {
+      for (const item of getItemTypeOptions(category)) {
+        for (const t of resolveTemplates(item, category)) {
+          if (!t.poseRef) continue;
+          expect(
+            DEPICTS[t.poseRef],
+            `no DEPICTS entry for ${t.poseRef} — add one so the fit check covers it`
+          ).toBeDefined();
+        }
+      }
+    }
+  });
+
+  it("never shows a bow, crossbow or shield weapon the wrong prop", () => {
+    // Scoped to the shapes whose silhouette is unmistakable. Blades, axes and
+    // polearms still share sword assets for several placements — tracked in
+    // docs/handover-pose-assets.md — so asserting those here would fail
+    // loudly for a known, documented backlog rather than a regression.
+    const strict = ["bow", "crossbow", "shield"];
+    for (const item of getItemTypeOptions("held-weapon")) {
+      const weapon = inferWeaponClass(item);
+      if (!strict.includes(weapon.shape)) continue;
+      for (const t of resolveTemplates(item, "held-weapon", weapon)) {
+        if (!t.poseRef) continue;
+        expect(
+          DEPICTS[t.poseRef],
+          `${item} (${weapon.shape}) is shown ${t.poseRef} in ${t.id}`
+        ).toBe(weapon.shape);
+      }
+    }
+  });
+
+  it("gives a polearm a pose that stands it up", () => {
+    // The staff complaint: full height was unreachable because every
+    // placement either angled it across the chest or slung it.
+    const ids = resolveTemplates("quarterstaff", "held-weapon").map((t) => t.id);
+    expect(ids).toContain("staff-upright-right");
+    // And it is the default, because the UI auto-selects the first option.
+    expect(ids[0]).toBe("staff-upright-right");
+  });
+
   it("offers every held weapon at least one placement", () => {
     for (const item of getItemTypeOptions("held-weapon")) {
       expect(

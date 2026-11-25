@@ -241,6 +241,24 @@ export const ASSETS = [
     { mirror: true }
   ),
   pose(
+    // The pose a staff is almost always drawn in, and the one the app had no
+    // asset for. Every placement a staff was offered showed a sword: a
+    // longsword angled across the chest for one hand, a greatsword point-down
+    // for ceremonial, a greatsword slung for on-back. The only way to get a
+    // staff rendered at full length was the two-handed grip, which forces the
+    // hands apart along the shaft — the length came from the geometry, not
+    // from any instruction.
+    "rest/staff-right.png",
+    "The mannequin now stands relaxed, holding a tall plain quarterstaff " +
+      "upright and perfectly vertical in its RIGHT hand, so the staff is on " +
+      "the viewer's LEFT. The staff is a ROUND CYLINDRICAL wooden pole of " +
+      "even thickness along its whole length, like a broom handle — it is " +
+      "NOT a blade, it is not flat, and it does not taper to a point. The " +
+      "hand wraps right around the pole at about chest height, the bottom " +
+      "end rests on the ground beside the foot, and the top end reaches " +
+      "above the head. The left arm hangs relaxed at the side."
+  ),
+  pose(
     "bow/rest-right.png",
     "The mannequin now stands relaxed holding a tall plain longbow upright " +
       "and vertical in its RIGHT hand, so the bow is on the viewer's left. " +

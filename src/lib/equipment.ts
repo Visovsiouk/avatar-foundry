@@ -104,6 +104,7 @@ export const POSE_MIN_CROP: Record<string, number> = {
   "two-hands/polearm.png": 0.62, // lower hand at ~0.52
   "two-hands/crossbow.png": 0.42, // shouldered, so hands sit high at ~0.3
   "bow/draw-right.png": 0.75, // the bow's curve is the pose; limbs reach ~0.72
+  "rest/staff-right.png": 0.7, // the shaft runs floor to overhead; hand ~0.38
   "bow/rest-right.png": 0.6, // gripping hand at ~0.42
   "bow/crossbow-rest.png": 0.68, // lowered weapon spans ~0.49–0.63
   "shield/shield-right.png": 0.7, // shield covers the torso down to ~0.65
@@ -304,6 +305,39 @@ const LONGBOW_DRAW_RIGHT: PromptTemplate = {
 };
 
 /**
+ * A shaft weapon stood on end, held in one hand.
+ *
+ * The pose a staff is almost always drawn in, and the app had nothing like
+ * it. Everything a polearm was offered showed a sword — a longsword angled
+ * across the chest for one hand, a greatsword point-down for ceremonial, a
+ * greatsword slung for on-back — because only `two-hands` ever gained
+ * per-shape references.
+ *
+ * It also fixes a complaint that looked like a framing problem. Asking for a
+ * staff at "full height" failed under every placement except the two-handed
+ * grip, and that one only worked by accident: spreading the hands along the
+ * shaft forces the model to draw a long object. The length came from the
+ * geometry, not from any instruction about length. Standing the staff on the
+ * ground does the same thing directly, and in one hand — which is how a staff
+ * is actually carried when nobody is swinging it.
+ *
+ * Listed first so it becomes the default for polearms, since the UI
+ * auto-selects the first applicable placement.
+ */
+const STAFF_UPRIGHT_RIGHT: PromptTemplate = {
+  id: "staff-upright-right",
+  label: "Planted upright",
+  template:
+    `The character from image 1 stands relaxed, facing the viewer, holding the {item} from image 2 upright and vertical in their RIGHT hand. Their hand wraps around the {grip} at about chest height, the bottom end of the {item} rests on the ground beside their foot, and the top end reaches above their head. The other arm hangs relaxed at the side. Match ONLY the pose and hand placement from image 3 — the character MUST keep their own face, armor, clothing, art style, and background from image 1. Do NOT copy the appearance of the figure in image 3. ${SIZE_EMPHASIS}`,
+  // No flip: a staff stood on end has its grip on the centre line, and
+  // mirroring it would only risk turning an asymmetric head upside down.
+  gripTarget: "none",
+  categories: ["held-weapon"],
+  poseRef: "rest/staff-right.png",
+  appliesTo: (w) => w.shape === "polearm",
+};
+
+/**
  * Bow lowered, undrawn.
  *
  * Shortbows and longbows previously had exactly one distinct placement each,
@@ -353,6 +387,9 @@ const SHIELD_RIGHT: PromptTemplate = {
 };
 
 export const PROMPT_TEMPLATES: PromptTemplate[] = [
+  // First, so polearms default to it — see the note on the const.
+  STAFF_UPRIGHT_RIGHT,
+  mirrorOf(STAFF_UPRIGHT_RIGHT, "staff-upright-left", "Planted upright (left)"),
   RIGHT_HAND_GREAT,
   mirrorOf(RIGHT_HAND_GREAT, "left-hand-great"),
   RIGHT_HAND,
