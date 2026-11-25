@@ -5,6 +5,10 @@
 
 # testing
 /coverage
+# Playwright run artefacts — traces, screenshots, HTML reports.
+/test-results
+/playwright-report
+/blob-report
 
 # next.js
 /.next/

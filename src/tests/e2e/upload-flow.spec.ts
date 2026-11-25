@@ -24,8 +24,17 @@ test.describe("Landing page", () => {
   });
 
   test("shows character and equipment upload zones", async ({ page }) => {
-    await expect(page.getByText("Character")).toBeVisible();
-    await expect(page.getByText("Equipment")).toBeVisible();
+    // Matched on the sublabels rather than on "Character"/"Equipment". A bare
+    // `getByText("Character")` also hits the "Character Forge" heading and
+    // the sublabel itself — three elements, which is a strict-mode violation
+    // rather than an assertion. It had been failing since it was written;
+    // nobody saw it because the Playwright browser was never installed here.
+    await expect(
+      page.getByText("Your base character artwork (image 1)")
+    ).toBeVisible();
+    await expect(
+      page.getByText("Weapon, armor, or item (image 2)")
+    ).toBeVisible();
     await expect(
       page.getByText("Drop image here or click to browse").first()
     ).toBeVisible();
